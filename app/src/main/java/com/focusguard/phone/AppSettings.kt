@@ -14,6 +14,10 @@ object AppSettings {
     fun haptic(c: Context): Boolean = p(c).getBoolean("set_haptic", true)
     fun click(c: Context): Boolean = p(c).getBoolean("set_click", true)
     fun theme(c: Context): Int = p(c).getInt("set_theme", 0).coerceIn(0, Palettes.lastIndex)
+    fun dailyGoal(c: Context): Int = p(c).getInt("daily_goal_minutes", 120).coerceIn(30, 480)
+
+    fun setDailyGoal(c: Context, minutes: Int) =
+        p(c).edit().putInt("daily_goal_minutes", minutes.coerceIn(30, 480)).apply()
 
     fun setHaptic(c: Context, v: Boolean) = p(c).edit().putBoolean("set_haptic", v).apply()
     fun setClick(c: Context, v: Boolean) = p(c).edit().putBoolean("set_click", v).apply()
