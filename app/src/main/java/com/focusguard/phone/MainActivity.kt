@@ -554,6 +554,7 @@ fun SettingsScreen(themeIdx: Int, onTheme: (Int) -> Unit, onAbout: () -> Unit, o
     val ctx = LocalContext.current
     var haptic by remember { mutableStateOf(AppSettings.haptic(ctx)) }
     var click by remember { mutableStateOf(AppSettings.click(ctx)) }
+    var dailyGoal by remember { mutableIntStateOf(AppSettings.dailyGoal(ctx)) }
     val stop = remember { Diag.lastStop(ctx) }
     val crash = remember { Diag.lastCrash(ctx) }
     Column(
@@ -582,6 +583,27 @@ fun SettingsScreen(themeIdx: Int, onTheme: (Int) -> Unit, onAbout: () -> Unit, o
                     Text(p.name, Modifier.weight(1f))
                     RadioButton(selected = themeIdx == i, onClick = null)
                 }
+            }
+        }
+
+        GlassCard {
+            Text("Daily focus goal", fontWeight = FontWeight.Medium)
+            Text(
+                "Used to calculate progress in Day, Week and Month reports.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+            )
+            Text(fmtHM(dailyGoal), fontSize = 22.sp, fontWeight = FontWeight.Medium)
+            Slider(
+                value = dailyGoal.toFloat(),
+                onValueChange = { dailyGoal = (it / 30f).toInt() * 30 },
+                valueRange = 30f..480f,
+                steps = 14,
+                onValueChangeFinished = { AppSettings.setDailyGoal(ctx, dailyGoal) },
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("30 min", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                Text("8 hours", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
             }
         }
 
@@ -725,47 +747,240 @@ fun appLabel(ctx: Context, pkg: String): String =
 @Composable
 fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
     val ctx = LocalContext.current
-    val r = remember(refresh) { Session.buildReport(ctx) }
+    var period by remember { mutableStateOf("Day") }
+    var selectedDate by remember { mutableStateOf(java.time.LocalDate.now()) }
+    var periodMenu by remember { mutableStateOf(false) }
+    val start = when (period) {
+        "Day" -> selectedDate
+        "Week" -> selectedDate.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.SATURDAY))
+        else -> selectedDate.withDayOfMonth(1)
+    }
+    val end = when (period) {
+        "Day" -> start
+        "Week" -> start.plusDays(6)
+        else -> start.plusMonths(1).minusDays(1)
+    }
+    val report = remember(refresh, period, selectedDate) {
+        Session.buildPeriodReport(ctx, start, end)
+    }
+    val dailyGoal = AppSettings.dailyGoal(ctx)
+    val dateFormatter = remember { java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.ENGLISH) }
+    val periodLabel = when (period) {
+        "Day" -> selectedDate.format(dateFormatter)
+        "Week" -> "${start.format(dateFormatter)} – ${end.format(dateFormatter)}"
+        else -> start.format(java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH))
+    }
+    val previous = {
+        selectedDate = when (period) {
+            "Day" -> selectedDate.minusDays(1)
+            "Week" -> selectedDate.minusWeeks(1)
+            else -> selectedDate.minusMonths(1)
+        }
+    }
+    val next = {
+        selectedDate = when (period) {
+            "Day" -> selectedDate.plusDays(1)
+            "Week" -> selectedDate.plusWeeks(1)
+            else -> selectedDate.plusMonths(1)
+        }
+    }
+
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Report", fontSize = 26.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Text("Reports", fontSize = 26.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
             GearIcon(onSettings)
         }
 
-        GlassCard {
-            Text("Last 7 days", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(fmtHM(r.weekFocus), fontSize = 36.sp, fontWeight = FontWeight.Light)
-            Spacer(Modifier.height(6.dp))
-            WeekChart(r.days)
-        }
-
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatCard("Streak", if (r.streak == 1) "1 day" else "${r.streak} days", Modifier.weight(1f))
-            StatCard("Sessions", "${r.weekSessions}", Modifier.weight(1f))
-            StatCard("Today", fmtHM(r.todayFocus), Modifier.weight(1f))
-        }
-
-        GlassCard {
-            Text("Distractions (7 days)", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (r.attemptsTotal == 0) {
-                Text("No attempts. Nice focus!", fontSize = 18.sp)
-            } else {
-                Text("${r.attemptsTotal} tries to open other apps", fontSize = 18.sp)
-                r.attempts.take(5).forEach { (pkg, count) ->
-                    Row(Modifier.fillMaxWidth()) {
-                        Text(appLabel(ctx, pkg), Modifier.weight(1f))
-                        Text("$count", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                TextButton(onClick = { periodMenu = true }) {
+                    Text(period + "  ▾", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                }
+                DropdownMenu(expanded = periodMenu, onDismissRequest = { periodMenu = false }) {
+                    listOf("Day", "Week", "Month").forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(option) },
+                            onClick = { period = option; periodMenu = false },
+                        )
                     }
                 }
             }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = previous) { Text("‹", fontSize = 25.sp) }
+            Text(periodLabel, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(onClick = next) { Text("›", fontSize = 25.sp) }
+        }
+
+        when (period) {
+            "Day" -> {
+                val day = report.days.firstOrNull()
+                val focus = day?.focusMin ?: 0
+                GlassCard {
+                    Text("Daily progress", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(fmtHM(focus), fontSize = 36.sp, fontWeight = FontWeight.Light)
+                    Text("of ${fmtHM(dailyGoal)} goal", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LinearProgressIndicator(
+                        progress = { (focus.toFloat() / dailyGoal).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        if (focus >= dailyGoal) "Daily goal completed ✓"
+                        else "${fmtHM((dailyGoal - focus).coerceAtLeast(0))} left to reach your goal",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StatCard("Sessions", "${report.sessions}", Modifier.weight(1f))
+                    StatCard("App attempts", "${report.attemptsTotal}", Modifier.weight(1f))
+                }
+                AttemptedAppsCard(ctx, report.attempts, report.attemptsTotal)
+            }
+            "Week" -> {
+                val weeklyGoal = dailyGoal * 7
+                GlassCard {
+                    Text("Weekly focus", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(fmtHM(report.totalFocus), fontSize = 36.sp, fontWeight = FontWeight.Light)
+                    Text("Goal: ${fmtHM(weeklyGoal)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LinearProgressIndicator(
+                        progress = { (report.totalFocus.toFloat() / weeklyGoal).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    WeekChart(report.days)
+                    val message = when {
+                        report.totalFocus >= 1800 -> "30+ hours — Outstanding consistency!"
+                        report.totalFocus >= 1200 -> "20+ hours — Excellent focus this week!"
+                        report.totalFocus >= 600 -> "10+ hours — Good progress. Keep it up!"
+                        else -> "Build your focus time one day at a time."
+                    }
+                    Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StatCard("Sessions", "${report.sessions}", Modifier.weight(1f))
+                    StatCard("Daily average", fmtHM(if (report.days.isEmpty()) 0 else report.totalFocus / report.days.size), Modifier.weight(1f))
+                }
+                AttemptedAppsCard(ctx, report.attempts, report.attemptsTotal)
+            }
+            else -> {
+                val completedDays = report.days.count { it.focusMin >= dailyGoal }
+                val bestDay = report.days.maxByOrNull { it.focusMin }
+                var longestStreak = 0
+                var currentStreak = 0
+                report.days.forEach { day ->
+                    if (day.focusMin >= dailyGoal) {
+                        currentStreak++
+                        longestStreak = maxOf(longestStreak, currentStreak)
+                    } else currentStreak = 0
+                }
+                val monthlyGoal = dailyGoal * report.days.size
+                GlassCard {
+                    Text("Monthly focus", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(fmtHM(report.totalFocus), fontSize = 36.sp, fontWeight = FontWeight.Light)
+                    Text("Goal: ${fmtHM(monthlyGoal)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LinearProgressIndicator(
+                        progress = { if (monthlyGoal == 0) 0f else (report.totalFocus.toFloat() / monthlyGoal).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StatCard("Goal days", "$completedDays", Modifier.weight(1f))
+                    StatCard("Best day", bestDay?.let { fmtHM(it.focusMin) } ?: "0 min", Modifier.weight(1f))
+                    StatCard("Best streak", "$longestStreak days", Modifier.weight(1f))
+                }
+                GlassCard {
+                    Text("Monthly calendar", fontWeight = FontWeight.Medium)
+                    MonthCalendar(report.days, dailyGoal)
+                    Text("More focus = brighter day · ✓ = daily goal reached", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                }
+                GlassCard {
+                    Text("Weekly breakdown", fontWeight = FontWeight.Medium)
+                    MonthWeekBars(report.days)
+                }
+                AttemptedAppsCard(ctx, report.attempts, report.attemptsTotal)
+            }
         }
         Text(
-            "A day counts for the streak with 10+ focus minutes. Break time is not counted.  \u2022  v${versionName(ctx)}",
+            "Break time is not counted. Daily goal can be changed in Settings.",
             color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp,
         )
+    }
+}
+
+@Composable
+private fun AttemptedAppsCard(ctx: Context, attempts: List<Pair<String, Int>>, total: Int) {
+    GlassCard {
+        Text("Attempted apps", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (total == 0) {
+            Text("No app attempts recorded. Nice focus!", fontSize = 16.sp)
+        } else {
+            Text("$total attempts", fontSize = 18.sp)
+            attempts.take(5).forEach { (pkg, count) ->
+                Row(Modifier.fillMaxWidth()) {
+                    Text(appLabel(ctx, pkg), Modifier.weight(1f))
+                    Text("$count", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthCalendar(days: List<DayStat>, goal: Int) {
+    if (days.isEmpty()) return
+    val first = days.first().date
+    val offset = (first.dayOfWeek.value + 1) % 7 // Saturday is the first day of the week.
+    val cells: List<DayStat?> = List(offset) { null } + days.map { it }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth()) {
+            listOf("Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri").forEach {
+                Text(it, Modifier.weight(1f), textAlign = TextAlign.Center, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        cells.chunked(7).forEach { week ->
+            Row(Modifier.fillMaxWidth()) {
+                week.forEach { day ->
+                    val alpha = if (day == null || day.focusMin == 0) 0.07f
+                        else (0.12f + 0.48f * (day.focusMin.toFloat() / goal).coerceIn(0f, 1f))
+                    Box(
+                        Modifier.weight(1f).padding(2.dp).height(38.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(Color.White.copy(alpha = alpha)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (day != null) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                Text("${day.date.dayOfMonth}", fontSize = 12.sp)
+                                if (day.focusMin >= goal) Text("✓", fontSize = 9.sp, color = Color.White)
+                            }
+                        }
+                    }
+                }
+                repeat(7 - week.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthWeekBars(days: List<DayStat>) {
+    if (days.isEmpty()) return
+    val first = days.first().date
+    val offset = (first.dayOfWeek.value + 1) % 7
+    val cells: List<DayStat?> = List(offset) { null } + days.map { it }
+    val totals = cells.chunked(7).map { week -> week.filterNotNull().sumOf { it.focusMin } }
+    val maxValue = maxOf(1, totals.maxOrNull() ?: 0)
+    totals.forEachIndexed { index, total ->
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("W${index + 1}", modifier = Modifier.width(24.dp), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            LinearProgressIndicator(
+                progress = { total.toFloat() / maxValue },
+                modifier = Modifier.weight(1f),
+            )
+            Text(fmtHM(total), fontSize = 11.sp)
+        }
     }
 }
 
