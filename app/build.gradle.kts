@@ -81,10 +81,10 @@ android {
         minSdk = 27
         targetSdk = 34
 
-        // Latest distributed build is v2.9 (versionCode 8). Any new distributed APK must carry a
-        // higher versionCode, otherwise the in-app updater rejects it ("not newer than installed").
-        versionCode = releaseVersionCode ?: 10
-        versionName = releaseVersionName?.takeIf { it.isNotBlank() } ?: "2.9.1"
+        // Next app build after v2.9.1 (versionCode 10).
+        // Keep versionCode increasing so the in-app updater accepts the APK.
+        versionCode = releaseVersionCode ?: 11
+        versionName = releaseVersionName?.takeIf { it.isNotBlank() } ?: "2.9.2"
     }
 
     signingConfigs {
