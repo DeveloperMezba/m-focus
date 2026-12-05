@@ -81,10 +81,10 @@ android {
         minSdk = 27
         targetSdk = 34
 
-        // Next app build after v2.9.1 (versionCode 10).
+        // Reports update after v2.9.2 (versionCode 11).
         // Keep versionCode increasing so the in-app updater accepts the APK.
-        versionCode = releaseVersionCode ?: 11
-        versionName = releaseVersionName?.takeIf { it.isNotBlank() } ?: "2.9.2"
+        versionCode = releaseVersionCode ?: 12
+        versionName = releaseVersionName?.takeIf { it.isNotBlank() } ?: "2.9.3"
     }
 
     signingConfigs {
