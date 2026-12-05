@@ -12,6 +12,14 @@ data class PhaseInfo(val onBreak: Boolean, val untilChangeMs: Long)
 
 data class DayStat(val date: LocalDate, val focusMin: Int)
 
+data class PeriodReport(
+    val days: List<DayStat>,
+    val totalFocus: Int,
+    val sessions: Int,
+    val attempts: List<Pair<String, Int>>,
+    val attemptsTotal: Int,
+)
+
 data class Report(
     val days: List<DayStat>,          // last 7 days, oldest first
     val weekFocus: Int,
@@ -184,6 +192,33 @@ object Session {
     }
 
     fun todayMinutes(c: Context): Int = focusByDay(c)[LocalDate.now()] ?: 0
+
+    /** Build a report for an arbitrary inclusive date range (Day, Week or Month). */
+    fun buildPeriodReport(c: Context, start: LocalDate, end: LocalDate): PeriodReport {
+        val byDay = focusByDay(c)
+        val days = generateSequence(start) { previous ->
+            if (previous.isBefore(end)) previous.plusDays(1) else null
+        }.map { date -> DayStat(date, byDay[date] ?: 0) }.toList()
+        var sessions = 0
+        val attempts = HashMap<String, Int>()
+        val arr = historyArr(c)
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val date = runCatching { LocalDate.parse(o.getString("d")) }.getOrNull() ?: continue
+            if (date.isBefore(start) || date.isAfter(end)) continue
+            sessions++
+            val a = o.optJSONObject("a") ?: continue
+            for (key in a.keys()) attempts[key] = (attempts[key] ?: 0) + a.optInt(key)
+        }
+        val sorted = attempts.entries.sortedByDescending { it.value }.map { it.key to it.value }
+        return PeriodReport(
+            days = days,
+            totalFocus = days.sumOf { it.focusMin },
+            sessions = sessions,
+            attempts = sorted,
+            attemptsTotal = sorted.sumOf { it.second },
+        )
+    }
 
     fun buildReport(c: Context): Report {
         val today = LocalDate.now()
