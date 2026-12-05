@@ -1,6 +1,7 @@
 package com.focusguard.phone
 
 import android.content.ComponentName
+import android.graphics.BitmapFactory
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -50,6 +51,7 @@ import kotlinx.coroutines.*
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.net.URL
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -75,11 +77,16 @@ class MainActivity : ComponentActivity() {
             val home = remember { HomeState(this) }
             var tab by remember { mutableIntStateOf(0) }
             var showSettings by remember { mutableStateOf(false) }
-            BackHandler(enabled = showSettings) { showSettings = false }
+            var showAbout by remember { mutableStateOf(false) }
+            BackHandler(enabled = showSettings || showAbout) {
+                if (showAbout) showAbout = false else showSettings = false
+            }
             FocusTheme {
                 Surface(Modifier.fillMaxSize().background(gradientFor(theme)), color = Color.Transparent, contentColor = Color.White) {
-                    if (showSettings) {
-                        SettingsScreen(theme, { theme = it; AppSettings.setTheme(this, it) }) { showSettings = false }
+                    if (showAbout) {
+                        AboutScreen(onBack = { showAbout = false })
+                    } else if (showSettings) {
+                        SettingsScreen(theme, { theme = it; AppSettings.setTheme(this, it) }, onAbout = { showAbout = true }) { showSettings = false }
                     } else {
                         Column(Modifier.fillMaxSize().statusBarsPadding()) {
                             Box(Modifier.weight(1f)) {
@@ -543,7 +550,7 @@ fun AppPicker(onClose: () -> Unit) {
 // ---------------------------------------------------------------- Settings
 
 @Composable
-fun SettingsScreen(themeIdx: Int, onTheme: (Int) -> Unit, onBack: () -> Unit) {
+fun SettingsScreen(themeIdx: Int, onTheme: (Int) -> Unit, onAbout: () -> Unit, onBack: () -> Unit) {
     val ctx = LocalContext.current
     var haptic by remember { mutableStateOf(AppSettings.haptic(ctx)) }
     var click by remember { mutableStateOf(AppSettings.click(ctx)) }
@@ -606,14 +613,107 @@ fun SettingsScreen(themeIdx: Int, onTheme: (Int) -> Unit, onBack: () -> Unit) {
             }
         }
 
-        // ---- App update: the last item; version number is the small line under the title
-        var showUpdate by remember { mutableStateOf(false) }
-        GlassCard(Modifier.clip(RoundedCornerShape(24.dp)).clickable { showUpdate = true }) {
-            Text("App update", fontWeight = FontWeight.Medium)
-            Text("Version ${versionName(ctx)}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+        GlassCard(Modifier.clip(RoundedCornerShape(24.dp)).clickable(onClick = onAbout)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("About", fontWeight = FontWeight.Medium)
+                    Text("App information, author and updates", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                }
+                Text("\u203a", fontSize = 26.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
-        if (showUpdate) UpdateDialog { showUpdate = false }
     }
+}
+
+/** Downloads the public GitHub avatar once and reuses the cached image on later visits. */
+private suspend fun loadAuthorAvatar(ctx: Context): android.graphics.Bitmap? = withContext(Dispatchers.IO) {
+    val cached = java.io.File(ctx.cacheDir, "author-github-avatar.png")
+    runCatching {
+        if (!cached.isFile || cached.length() == 0L) {
+            val connection = URL("https://avatars.githubusercontent.com/u/143860563?v=4").openConnection().apply {
+                connectTimeout = 5000
+                readTimeout = 7000
+                setRequestProperty("User-Agent", "M-Focus-Android")
+            }
+            connection.getInputStream().use { input ->
+                cached.outputStream().use { output -> input.copyTo(output) }
+            }
+        }
+        BitmapFactory.decodeFile(cached.absolutePath)
+    }.getOrNull()
+}
+
+@Composable
+fun AboutScreen(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val appIcon = remember {
+        runCatching {
+            ctx.packageManager.getApplicationIcon(ctx.packageName).toBitmap(144, 144).asImageBitmap()
+        }.getOrNull()
+    }
+    val authorAvatar by produceState<android.graphics.Bitmap?>(initialValue = null) {
+        value = loadAuthorAvatar(ctx)
+    }
+    var showUpdate by remember { mutableStateOf(false) }
+
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+            .verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onBack) { Text("\u2039 Back") }
+            Text("About", fontSize = 24.sp, fontWeight = FontWeight.Medium)
+        }
+
+        GlassCard {
+            if (appIcon != null) {
+                Image(appIcon, contentDescription = "M Focus app icon", modifier = Modifier.size(76.dp).align(Alignment.CenterHorizontally))
+            }
+            Text("M Focus", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
+            Text("Focus with purpose.", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+        }
+
+        GlassCard {
+            Text("App information", fontWeight = FontWeight.Medium)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("App version", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(versionName(ctx), fontWeight = FontWeight.Medium)
+            }
+        }
+
+        GlassCard(Modifier.clip(RoundedCornerShape(24.dp)).clickable {
+            runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/DeveloperMezba"))) }
+        }) {
+            Text("Author", fontWeight = FontWeight.Medium)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (authorAvatar != null) {
+                    Image(authorAvatar!!.asImageBitmap(), contentDescription = "Author GitHub profile photo", modifier = Modifier.size(58.dp).clip(RoundedCornerShape(29.dp)))
+                } else {
+                    Box(Modifier.size(58.dp).clip(RoundedCornerShape(29.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+                        Text("M", fontSize = 23.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("MD Mezba Ul Hoque", fontWeight = FontWeight.Medium)
+                    Text("Author & Lead Developer", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                    Text("@DeveloperMezba · GitHub", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+                }
+                Text("\u2197", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
+        GlassCard(Modifier.clip(RoundedCornerShape(24.dp)).clickable { showUpdate = true }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("App updates", fontWeight = FontWeight.Medium)
+                    Text("Check for the latest version", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                }
+                Text("Version ${versionName(ctx)}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            }
+        }
+    }
+    if (showUpdate) UpdateDialog { showUpdate = false }
 }
 
 // ---------------------------------------------------------------- Report tab
