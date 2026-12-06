@@ -136,9 +136,13 @@ object Session {
                 .filter { it.second > 0 }
         }
         val arr = historyArr(c)
+        // Keep one stable ID on every day-row created by this single session. Reports can
+        // then count it once even when its focus time crosses midnight.
+        val sessionId = startZ.toString()
         records.forEach { (d, f) ->
             arr.put(
-                JSONObject().put("d", d.toString()).put("f", f).put("t", total).put("a", attempts)
+                JSONObject().put("d", d.toString()).put("f", f)
+                    .put("t", total).put("sid", sessionId).put("a", attempts)
             )
         }
         val trimmed = JSONArray()
@@ -200,13 +204,17 @@ object Session {
             if (previous.isBefore(end)) previous.plusDays(1) else null
         }.map { date -> DayStat(date, byDay[date] ?: 0) }.toList()
         var sessions = 0
+        val countedSessions = HashSet<String>()
+        val countedAttempts = HashSet<String>()
         val attempts = HashMap<String, Int>()
         val arr = historyArr(c)
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             val date = runCatching { LocalDate.parse(o.getString("d")) }.getOrNull() ?: continue
             if (date.isBefore(start) || date.isAfter(end)) continue
-            sessions++
+            val sessionId = o.optString("sid")
+            if (sessionId.isEmpty() || countedSessions.add(sessionId)) sessions++
+            if (sessionId.isNotEmpty() && !countedAttempts.add(sessionId)) continue
             val a = o.optJSONObject("a") ?: continue
             for (key in a.keys()) attempts[key] = (attempts[key] ?: 0) + a.optInt(key)
         }
@@ -225,13 +233,17 @@ object Session {
         val byDay = focusByDay(c)
         val weekStart = today.minusDays(6)
         var sessions = 0
+        val countedSessions = HashSet<String>()
+        val countedAttempts = HashSet<String>()
         val attempts = HashMap<String, Int>()
         val arr = historyArr(c)
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             val d = runCatching { LocalDate.parse(o.getString("d")) }.getOrNull() ?: continue
             if (d.isBefore(weekStart)) continue
-            sessions++
+            val sessionId = o.optString("sid")
+            if (sessionId.isEmpty() || countedSessions.add(sessionId)) sessions++
+            if (sessionId.isNotEmpty() && !countedAttempts.add(sessionId)) continue
             val a = o.optJSONObject("a") ?: continue
             for (k in a.keys()) attempts[k] = (attempts[k] ?: 0) + a.optInt(k)
         }
