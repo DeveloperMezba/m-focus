@@ -47,6 +47,10 @@ object Updater {
     private const val APK_ASSET_NAME = "m-focus.apk"
     private const val RELEASE_API = "https://api.github.com/repos/$REPO/releases/latest"
     private const val MAX_APK_BYTES = 150L * 1024L * 1024L
+    private const val CHECK_CACHE_MS = 5L * 60L * 1000L
+    private const val UPDATE_CACHE_PREFS = "mfocus_update_cache"
+    private const val UPDATE_CACHE_BODY = "latest_release_json"
+    private const val UPDATE_CACHE_TIME = "latest_release_checked_at"
     private val versionPattern =
         Regex("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:\\.(0|[1-9][0-9]*))?$")
     internal val sha256Pattern = Regex("^[0-9a-fA-F]{64}$")
@@ -62,6 +66,18 @@ object Updater {
 
     fun check(c: Context): UpdateResult {
         if (!online(c)) return UpdateResult.NoInternet
+
+        // Reuse a recent successful GitHub response so repeatedly opening App Update
+        // does not consume an API request every time.
+        val prefs = c.getSharedPreferences(UPDATE_CACHE_PREFS, Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val cachedBody = prefs.getString(UPDATE_CACHE_BODY, null)
+        val cachedAt = prefs.getLong(UPDATE_CACHE_TIME, 0L)
+        if (!cachedBody.isNullOrBlank() && now >= cachedAt && now - cachedAt < CHECK_CACHE_MS) {
+            return runCatching { parse(c, cachedBody) }
+                .getOrElse { UpdateResult.Failed("The saved update information could not be read. Please check again.") }
+        }
+
         var connection: HttpURLConnection? = null
         return try {
             val http = URL(RELEASE_API).openConnection() as HttpURLConnection
@@ -73,14 +89,27 @@ object Updater {
             http.setRequestProperty("User-Agent", "M-Focus-Android-Updater")
 
             when (val code = http.responseCode) {
-                HttpURLConnection.HTTP_OK ->
-                    parse(c, http.inputStream.bufferedReader().use { it.readText() })
+                HttpURLConnection.HTTP_OK -> {
+                    val body = http.inputStream.bufferedReader().use { it.readText() }
+                    prefs.edit()
+                        .putString(UPDATE_CACHE_BODY, body)
+                        .putLong(UPDATE_CACHE_TIME, System.currentTimeMillis())
+                        .apply()
+                    parse(c, body)
+                }
                 HttpURLConnection.HTTP_NOT_FOUND ->
                     UpdateResult.Failed("No stable update has been published yet.")
                 403, 429 ->
-                    UpdateResult.Failed("GitHub is busy. Try again in a few minutes.")
+                    UpdateResult.Failed(githubErrorMessage(
+                        statusCode = code,
+                        rateLimitRemaining = http.getHeaderField("X-RateLimit-Remaining"),
+                        retryAfter = http.getHeaderField("Retry-After"),
+                        rateLimitReset = http.getHeaderField("X-RateLimit-Reset"),
+                        apiMessage = readErrorMessage(http),
+                        nowMillis = System.currentTimeMillis(),
+                    ))
                 else ->
-                    UpdateResult.Failed("Could not check for updates (error $code).")
+                    UpdateResult.Failed("GitHub returned HTTP $code while checking for updates. Please try again later.")
             }
         } catch (_: UnknownHostException) {
             UpdateResult.NoInternet
@@ -95,6 +124,40 @@ object Updater {
         } finally {
             runCatching { connection?.disconnect() }
         }
+    }
+
+    private fun readErrorMessage(http: HttpURLConnection): String? =
+        runCatching {
+            http.errorStream?.bufferedReader()?.use { reader ->
+                JSONObject(reader.readText()).optString("message").takeIf { it.isNotBlank() }
+            }
+        }.getOrNull()
+
+    internal fun githubErrorMessage(
+        statusCode: Int,
+        rateLimitRemaining: String?,
+        retryAfter: String?,
+        rateLimitReset: String?,
+        apiMessage: String?,
+        nowMillis: Long,
+    ): String {
+        val message = apiMessage.orEmpty()
+        val isRateLimited = statusCode == 429 ||
+            rateLimitRemaining == "0" ||
+            message.contains("rate limit", ignoreCase = true) ||
+            message.contains("secondary rate", ignoreCase = true)
+
+        if (!isRateLimited) {
+            return "GitHub denied the update check (HTTP $statusCode). This is not necessarily a rate limit. Please try again later."
+        }
+
+        val retrySeconds = retryAfter?.toLongOrNull()?.takeIf { it > 0L }
+            ?: rateLimitReset?.toLongOrNull()?.let { it - (nowMillis / 1000L) }?.takeIf { it > 0L }
+        val waitText = retrySeconds?.let {
+            val minutes = ((it + 59L) / 60L).coerceAtLeast(1L)
+            " Try again in about $minutes minute(s)."
+        } ?: " Please wait a little and try again."
+        return "GitHub API rate limit reached.$waitText"
     }
 
     private fun parse(c: Context, body: String): UpdateResult {
