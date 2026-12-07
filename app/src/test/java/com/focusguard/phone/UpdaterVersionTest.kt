@@ -50,6 +50,64 @@ class UpdaterVersionTest {
     }
 
     @Test
+    fun `github 403 rate limit is identified and retry time is shown`() {
+        assertEquals(
+            "GitHub API rate limit reached. Try again in about 3 minute(s).",
+            Updater.githubErrorMessage(
+                statusCode = 403,
+                rateLimitRemaining = "0",
+                retryAfter = "125",
+                rateLimitReset = null,
+                apiMessage = "API rate limit exceeded",
+                nowMillis = 1_000_000L,
+            )
+        )
+    }
+
+    @Test
+    fun `github secondary rate limit is identified`() {
+        assertTrue(
+            Updater.githubErrorMessage(
+                statusCode = 403,
+                rateLimitRemaining = null,
+                retryAfter = null,
+                rateLimitReset = null,
+                apiMessage = "You have exceeded a secondary rate limit",
+                nowMillis = 1_000_000L,
+            ).contains("rate limit")
+        )
+    }
+
+    @Test
+    fun `ordinary github forbidden response is not mislabeled as busy`() {
+        assertEquals(
+            "GitHub denied the update check (HTTP 403). This is not necessarily a rate limit. Please try again later.",
+            Updater.githubErrorMessage(
+                statusCode = 403,
+                rateLimitRemaining = "42",
+                retryAfter = null,
+                rateLimitReset = null,
+                apiMessage = "Resource not accessible",
+                nowMillis = 1_000_000L,
+            )
+        )
+    }
+
+    @Test
+    fun `http 429 is treated as a rate limit even without headers`() {
+        assertTrue(
+            Updater.githubErrorMessage(
+                statusCode = 429,
+                rateLimitRemaining = null,
+                retryAfter = null,
+                rateLimitReset = null,
+                apiMessage = null,
+                nowMillis = 1_000_000L,
+            ).startsWith("GitHub API rate limit reached.")
+        )
+    }
+
+    @Test
     fun `sha256 format check`() {
         val h = "a".repeat(64)
         assertTrue(Updater.sha256Pattern.matches(h))
