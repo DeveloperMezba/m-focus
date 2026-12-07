@@ -1,6 +1,7 @@
 package com.focusguard.phone
 
 import android.content.ComponentName
+import android.graphics.BitmapFactory
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -50,6 +51,7 @@ import kotlinx.coroutines.*
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.net.URL
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -75,11 +77,16 @@ class MainActivity : ComponentActivity() {
             val home = remember { HomeState(this) }
             var tab by remember { mutableIntStateOf(0) }
             var showSettings by remember { mutableStateOf(false) }
-            BackHandler(enabled = showSettings) { showSettings = false }
+            var showAbout by remember { mutableStateOf(false) }
+            BackHandler(enabled = showSettings || showAbout) {
+                if (showAbout) showAbout = false else showSettings = false
+            }
             FocusTheme {
                 Surface(Modifier.fillMaxSize().background(gradientFor(theme)), color = Color.Transparent, contentColor = Color.White) {
-                    if (showSettings) {
-                        SettingsScreen(theme, { theme = it; AppSettings.setTheme(this, it) }) { showSettings = false }
+                    if (showAbout) {
+                        AboutScreen(onBack = { showAbout = false })
+                    } else if (showSettings) {
+                        SettingsScreen(theme, { theme = it; AppSettings.setTheme(this, it) }, onAbout = { showAbout = true }) { showSettings = false }
                     } else {
                         Column(Modifier.fillMaxSize().statusBarsPadding()) {
                             Box(Modifier.weight(1f)) {
@@ -474,12 +481,32 @@ fun AppPicker(onClose: () -> Unit) {
     val ctx = LocalContext.current
     val apps = remember {
         val pm = ctx.packageManager
-        val browsers = Apps.browserPackages(ctx)
+        val launchable = linkedMapOf<String, String>()
+
+        // Discover installed apps with launcher icons.
         pm.queryIntentActivities(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
-        ).map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
-            .filter { it.first != ctx.packageName && it.first !in Apps.BLOCKED && it.first !in Apps.AI_ALL && it.first !in browsers }
-            .distinctBy { it.first }
+        ).forEach { resolved ->
+            val pkg = resolved.activityInfo.packageName
+            launchable.putIfAbsent(pkg, resolved.loadLabel(pm).toString())
+        }
+
+        // Some OEM / Play-installed apps are not returned consistently by launcher queries.
+        // Explicit package visibility is also declared in AndroidManifest.xml.
+        Apps.EXTRA_APP_PACKAGE_HINTS.forEach { pkg ->
+            val intent = pm.getLaunchIntentForPackage(pkg) ?: return@forEach
+            val appInfo = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull()
+                ?: return@forEach
+            launchable.putIfAbsent(pkg, pm.getApplicationLabel(appInfo).toString())
+        }
+
+        // Keep social apps blocked and exclude browsers other than Chrome.
+        val blockedBrowsers = Apps.browserPackages(ctx) - Apps.CHROME_PACKAGES
+        launchable.entries
+            .filter { (pkg, _) ->
+                pkg != ctx.packageName && pkg !in Apps.BLOCKED && pkg !in blockedBrowsers
+            }
+            .map { it.key to it.value }
             .sortedBy { it.second.lowercase() }
     }
     var sel by remember { mutableStateOf(Apps.effectiveExtras(ctx)) }
@@ -487,17 +514,30 @@ fun AppPicker(onClose: () -> Unit) {
         onDismissRequest = onClose,
         title = { Text("Choose apps (${sel.size}/${Apps.MAX_EXTRAS})") },
         text = {
-            LazyColumn(Modifier.heightIn(max = 380.dp)) {
-                items(apps) { (pkg, label) ->
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .clickable { sel = if (pkg in sel) sel - pkg else if (sel.size < Apps.MAX_EXTRAS) sel + pkg else sel }
-                            .padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(pkg in sel, null)
-                        Spacer(Modifier.width(12.dp))
-                        Text(label)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Choose up to ${Apps.MAX_EXTRAS} apps to keep available during a focus session.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp,
+                )
+                Text(
+                    "Chrome can open websites, including social sites. Add it only when you need browser access. " +
+                        "Selecting the Google app also allows Google Search and anything reachable through it.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 11.sp,
+                )
+                LazyColumn(Modifier.heightIn(max = 340.dp)) {
+                    items(apps) { (pkg, label) ->
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable { sel = if (pkg in sel) sel - pkg else if (sel.size < Apps.MAX_EXTRAS) sel + pkg else sel }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(pkg in sel, null)
+                            Spacer(Modifier.width(12.dp))
+                            Text(label)
+                        }
                     }
                 }
             }
@@ -510,10 +550,11 @@ fun AppPicker(onClose: () -> Unit) {
 // ---------------------------------------------------------------- Settings
 
 @Composable
-fun SettingsScreen(themeIdx: Int, onTheme: (Int) -> Unit, onBack: () -> Unit) {
+fun SettingsScreen(themeIdx: Int, onTheme: (Int) -> Unit, onAbout: () -> Unit, onBack: () -> Unit) {
     val ctx = LocalContext.current
     var haptic by remember { mutableStateOf(AppSettings.haptic(ctx)) }
     var click by remember { mutableStateOf(AppSettings.click(ctx)) }
+    var dailyGoal by remember { mutableIntStateOf(AppSettings.dailyGoal(ctx)) }
     val stop = remember { Diag.lastStop(ctx) }
     val crash = remember { Diag.lastCrash(ctx) }
     Column(
@@ -546,6 +587,27 @@ fun SettingsScreen(themeIdx: Int, onTheme: (Int) -> Unit, onBack: () -> Unit) {
         }
 
         GlassCard {
+            Text("Daily focus goal", fontWeight = FontWeight.Medium)
+            Text(
+                "Used to calculate progress in Day, Week and Month reports.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+            )
+            Text(fmtHM(dailyGoal), fontSize = 22.sp, fontWeight = FontWeight.Medium)
+            Slider(
+                value = dailyGoal.toFloat(),
+                onValueChange = { dailyGoal = (it / 30f).toInt() * 30 },
+                valueRange = 30f..480f,
+                steps = 14,
+                onValueChangeFinished = { AppSettings.setDailyGoal(ctx, dailyGoal) },
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("30 min", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                Text("8 hours", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+            }
+        }
+
+        GlassCard {
             Text("Feedback", fontWeight = FontWeight.Medium)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -573,14 +635,107 @@ fun SettingsScreen(themeIdx: Int, onTheme: (Int) -> Unit, onBack: () -> Unit) {
             }
         }
 
-        // ---- App update: the last item; version number is the small line under the title
-        var showUpdate by remember { mutableStateOf(false) }
-        GlassCard(Modifier.clip(RoundedCornerShape(24.dp)).clickable { showUpdate = true }) {
-            Text("App update", fontWeight = FontWeight.Medium)
-            Text("Version ${versionName(ctx)}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+        GlassCard(Modifier.clip(RoundedCornerShape(24.dp)).clickable(onClick = onAbout)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("About", fontWeight = FontWeight.Medium)
+                    Text("App information, author and updates", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                }
+                Text("\u203a", fontSize = 26.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
-        if (showUpdate) UpdateDialog { showUpdate = false }
     }
+}
+
+/** Downloads the public GitHub avatar once and reuses the cached image on later visits. */
+private suspend fun loadAuthorAvatar(ctx: Context): android.graphics.Bitmap? = withContext(Dispatchers.IO) {
+    val cached = java.io.File(ctx.cacheDir, "author-github-avatar.png")
+    runCatching {
+        if (!cached.isFile || cached.length() == 0L) {
+            val connection = URL("https://avatars.githubusercontent.com/u/143860563?v=4").openConnection().apply {
+                connectTimeout = 5000
+                readTimeout = 7000
+                setRequestProperty("User-Agent", "M-Focus-Android")
+            }
+            connection.getInputStream().use { input ->
+                cached.outputStream().use { output -> input.copyTo(output) }
+            }
+        }
+        BitmapFactory.decodeFile(cached.absolutePath)
+    }.getOrNull()
+}
+
+@Composable
+fun AboutScreen(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val appIcon = remember {
+        runCatching {
+            ctx.packageManager.getApplicationIcon(ctx.packageName).toBitmap(144, 144).asImageBitmap()
+        }.getOrNull()
+    }
+    val authorAvatar by produceState<android.graphics.Bitmap?>(initialValue = null) {
+        value = loadAuthorAvatar(ctx)
+    }
+    var showUpdate by remember { mutableStateOf(false) }
+
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+            .verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onBack) { Text("\u2039 Back") }
+            Text("About", fontSize = 24.sp, fontWeight = FontWeight.Medium)
+        }
+
+        GlassCard {
+            if (appIcon != null) {
+                Image(appIcon, contentDescription = "M Focus app icon", modifier = Modifier.size(76.dp).align(Alignment.CenterHorizontally))
+            }
+            Text("M Focus", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
+            Text("Focus with purpose.", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+        }
+
+        GlassCard {
+            Text("App information", fontWeight = FontWeight.Medium)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("App version", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(versionName(ctx), fontWeight = FontWeight.Medium)
+            }
+        }
+
+        GlassCard(Modifier.clip(RoundedCornerShape(24.dp)).clickable {
+            runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/DeveloperMezba"))) }
+        }) {
+            Text("Author", fontWeight = FontWeight.Medium)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (authorAvatar != null) {
+                    Image(authorAvatar!!.asImageBitmap(), contentDescription = "Author GitHub profile photo", modifier = Modifier.size(58.dp).clip(RoundedCornerShape(29.dp)))
+                } else {
+                    Box(Modifier.size(58.dp).clip(RoundedCornerShape(29.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+                        Text("M", fontSize = 23.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("MD Mezba Ul Hoque", fontWeight = FontWeight.Medium)
+                    Text("Author & Lead Developer", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                    Text("@DeveloperMezba · GitHub", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+                }
+                Text("\u2197", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
+        GlassCard(Modifier.clip(RoundedCornerShape(24.dp)).clickable { showUpdate = true }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("App updates", fontWeight = FontWeight.Medium)
+                    Text("Check for the latest version", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                }
+                Text("Version ${versionName(ctx)}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            }
+        }
+    }
+    if (showUpdate) UpdateDialog { showUpdate = false }
 }
 
 // ---------------------------------------------------------------- Report tab
@@ -592,47 +747,240 @@ fun appLabel(ctx: Context, pkg: String): String =
 @Composable
 fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
     val ctx = LocalContext.current
-    val r = remember(refresh) { Session.buildReport(ctx) }
+    var period by remember { mutableStateOf("Day") }
+    var selectedDate by remember { mutableStateOf(java.time.LocalDate.now()) }
+    var periodMenu by remember { mutableStateOf(false) }
+    val start = when (period) {
+        "Day" -> selectedDate
+        "Week" -> selectedDate.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.SATURDAY))
+        else -> selectedDate.withDayOfMonth(1)
+    }
+    val end = when (period) {
+        "Day" -> start
+        "Week" -> start.plusDays(6)
+        else -> start.plusMonths(1).minusDays(1)
+    }
+    val report = remember(refresh, period, selectedDate) {
+        Session.buildPeriodReport(ctx, start, end)
+    }
+    val dailyGoal = AppSettings.dailyGoal(ctx)
+    val dateFormatter = remember { java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.ENGLISH) }
+    val periodLabel = when (period) {
+        "Day" -> selectedDate.format(dateFormatter)
+        "Week" -> "${start.format(dateFormatter)} – ${end.format(dateFormatter)}"
+        else -> start.format(java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH))
+    }
+    val previous = {
+        selectedDate = when (period) {
+            "Day" -> selectedDate.minusDays(1)
+            "Week" -> selectedDate.minusWeeks(1)
+            else -> selectedDate.minusMonths(1)
+        }
+    }
+    val next = {
+        selectedDate = when (period) {
+            "Day" -> selectedDate.plusDays(1)
+            "Week" -> selectedDate.plusWeeks(1)
+            else -> selectedDate.plusMonths(1)
+        }
+    }
+
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Report", fontSize = 26.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Text("Reports", fontSize = 26.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
             GearIcon(onSettings)
         }
 
-        GlassCard {
-            Text("Last 7 days", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(fmtHM(r.weekFocus), fontSize = 36.sp, fontWeight = FontWeight.Light)
-            Spacer(Modifier.height(6.dp))
-            WeekChart(r.days)
-        }
-
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatCard("Streak", if (r.streak == 1) "1 day" else "${r.streak} days", Modifier.weight(1f))
-            StatCard("Sessions", "${r.weekSessions}", Modifier.weight(1f))
-            StatCard("Today", fmtHM(r.todayFocus), Modifier.weight(1f))
-        }
-
-        GlassCard {
-            Text("Distractions (7 days)", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (r.attemptsTotal == 0) {
-                Text("No attempts. Nice focus!", fontSize = 18.sp)
-            } else {
-                Text("${r.attemptsTotal} tries to open other apps", fontSize = 18.sp)
-                r.attempts.take(5).forEach { (pkg, count) ->
-                    Row(Modifier.fillMaxWidth()) {
-                        Text(appLabel(ctx, pkg), Modifier.weight(1f))
-                        Text("$count", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                TextButton(onClick = { periodMenu = true }) {
+                    Text(period + "  ▾", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                }
+                DropdownMenu(expanded = periodMenu, onDismissRequest = { periodMenu = false }) {
+                    listOf("Day", "Week", "Month").forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(option) },
+                            onClick = { period = option; periodMenu = false },
+                        )
                     }
                 }
             }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = previous) { Text("‹", fontSize = 25.sp) }
+            Text(periodLabel, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(onClick = next) { Text("›", fontSize = 25.sp) }
+        }
+
+        when (period) {
+            "Day" -> {
+                val day = report.days.firstOrNull()
+                val focus = day?.focusMin ?: 0
+                GlassCard {
+                    Text("Daily progress", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(fmtHM(focus), fontSize = 36.sp, fontWeight = FontWeight.Light)
+                    Text("of ${fmtHM(dailyGoal)} goal", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LinearProgressIndicator(
+                        progress = { (focus.toFloat() / dailyGoal).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        if (focus >= dailyGoal) "Daily goal completed ✓"
+                        else "${fmtHM((dailyGoal - focus).coerceAtLeast(0))} left to reach your goal",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StatCard("Sessions", "${report.sessions}", Modifier.weight(1f))
+                    StatCard("App attempts", "${report.attemptsTotal}", Modifier.weight(1f))
+                }
+                AttemptedAppsCard(ctx, report.attempts, report.attemptsTotal)
+            }
+            "Week" -> {
+                val weeklyGoal = dailyGoal * 7
+                GlassCard {
+                    Text("Weekly focus", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(fmtHM(report.totalFocus), fontSize = 36.sp, fontWeight = FontWeight.Light)
+                    Text("Goal: ${fmtHM(weeklyGoal)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LinearProgressIndicator(
+                        progress = { (report.totalFocus.toFloat() / weeklyGoal).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    WeekChart(report.days)
+                    val message = when {
+                        report.totalFocus >= 1800 -> "30+ hours — Outstanding consistency!"
+                        report.totalFocus >= 1200 -> "20+ hours — Excellent focus this week!"
+                        report.totalFocus >= 600 -> "10+ hours — Good progress. Keep it up!"
+                        else -> "Build your focus time one day at a time."
+                    }
+                    Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StatCard("Sessions", "${report.sessions}", Modifier.weight(1f))
+                    StatCard("Daily average", fmtHM(if (report.days.isEmpty()) 0 else report.totalFocus / report.days.size), Modifier.weight(1f))
+                }
+                AttemptedAppsCard(ctx, report.attempts, report.attemptsTotal)
+            }
+            else -> {
+                val completedDays = report.days.count { it.focusMin >= dailyGoal }
+                val bestDay = report.days.maxByOrNull { it.focusMin }
+                var longestStreak = 0
+                var currentStreak = 0
+                report.days.forEach { day ->
+                    if (day.focusMin >= dailyGoal) {
+                        currentStreak++
+                        longestStreak = maxOf(longestStreak, currentStreak)
+                    } else currentStreak = 0
+                }
+                val monthlyGoal = dailyGoal * report.days.size
+                GlassCard {
+                    Text("Monthly focus", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(fmtHM(report.totalFocus), fontSize = 36.sp, fontWeight = FontWeight.Light)
+                    Text("Goal: ${fmtHM(monthlyGoal)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LinearProgressIndicator(
+                        progress = { if (monthlyGoal == 0) 0f else (report.totalFocus.toFloat() / monthlyGoal).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StatCard("Goal days", "$completedDays", Modifier.weight(1f))
+                    StatCard("Best day", bestDay?.let { fmtHM(it.focusMin) } ?: "0 min", Modifier.weight(1f))
+                    StatCard("Best streak", "$longestStreak days", Modifier.weight(1f))
+                }
+                GlassCard {
+                    Text("Monthly calendar", fontWeight = FontWeight.Medium)
+                    MonthCalendar(report.days, dailyGoal)
+                    Text("More focus = brighter day · ✓ = daily goal reached", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                }
+                GlassCard {
+                    Text("Weekly breakdown", fontWeight = FontWeight.Medium)
+                    MonthWeekBars(report.days)
+                }
+                AttemptedAppsCard(ctx, report.attempts, report.attemptsTotal)
+            }
         }
         Text(
-            "A day counts for the streak with 10+ focus minutes. Break time is not counted.  \u2022  v${versionName(ctx)}",
+            "Break time is not counted. Daily goal can be changed in Settings.",
             color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp,
         )
+    }
+}
+
+@Composable
+private fun AttemptedAppsCard(ctx: Context, attempts: List<Pair<String, Int>>, total: Int) {
+    GlassCard {
+        Text("Attempted apps", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (total == 0) {
+            Text("No app attempts recorded. Nice focus!", fontSize = 16.sp)
+        } else {
+            Text("$total attempts", fontSize = 18.sp)
+            attempts.take(5).forEach { (pkg, count) ->
+                Row(Modifier.fillMaxWidth()) {
+                    Text(appLabel(ctx, pkg), Modifier.weight(1f))
+                    Text("$count", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthCalendar(days: List<DayStat>, goal: Int) {
+    if (days.isEmpty()) return
+    val first = days.first().date
+    val offset = (first.dayOfWeek.value + 1) % 7 // Saturday is the first day of the week.
+    val cells: List<DayStat?> = List(offset) { null } + days.map { it }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth()) {
+            listOf("Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri").forEach {
+                Text(it, Modifier.weight(1f), textAlign = TextAlign.Center, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        cells.chunked(7).forEach { week ->
+            Row(Modifier.fillMaxWidth()) {
+                week.forEach { day ->
+                    val alpha = if (day == null || day.focusMin == 0) 0.07f
+                        else (0.12f + 0.48f * (day.focusMin.toFloat() / goal).coerceIn(0f, 1f))
+                    Box(
+                        Modifier.weight(1f).padding(2.dp).height(38.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(Color.White.copy(alpha = alpha)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (day != null) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                Text("${day.date.dayOfMonth}", fontSize = 12.sp)
+                                if (day.focusMin >= goal) Text("✓", fontSize = 9.sp, color = Color.White)
+                            }
+                        }
+                    }
+                }
+                repeat(7 - week.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthWeekBars(days: List<DayStat>) {
+    if (days.isEmpty()) return
+    val first = days.first().date
+    val offset = (first.dayOfWeek.value + 1) % 7
+    val cells: List<DayStat?> = List(offset) { null } + days.map { it }
+    val totals = cells.chunked(7).map { week -> week.filterNotNull().sumOf { it.focusMin } }
+    val maxValue = maxOf(1, totals.maxOrNull() ?: 0)
+    totals.forEachIndexed { index, total ->
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("W${index + 1}", modifier = Modifier.width(24.dp), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            LinearProgressIndicator(
+                progress = { total.toFloat() / maxValue },
+                modifier = Modifier.weight(1f),
+            )
+            Text(fmtHM(total), fontSize = 11.sp)
+        }
     }
 }
 

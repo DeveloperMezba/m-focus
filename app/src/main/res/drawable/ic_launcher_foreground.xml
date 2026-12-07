@@ -21,4 +21,12 @@
     <path
         android:pathData="M30,48.5 A5.5,5.5 0 1,0 30.01,48.5"
         android:fillColor="#FFFFFF" />
+    <!-- smaller centered M mark, scaled to match the supplied reference -->
+    <path
+        android:pathData="M43.25,64.1 V44.5 L54,55.9 L64.75,44.5 V64.1"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
 </vector>
