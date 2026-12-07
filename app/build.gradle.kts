@@ -83,8 +83,8 @@ android {
 
         // Reports update after v2.9.2 (versionCode 11).
         // Keep versionCode increasing so the in-app updater accepts the APK.
-        versionCode = releaseVersionCode ?: 13
-        versionName = releaseVersionName?.takeIf { it.isNotBlank() } ?: "2.9.4"
+        versionCode = releaseVersionCode ?: 14
+        versionName = releaseVersionName?.takeIf { it.isNotBlank() } ?: "2.9.5"
     }
 
     signingConfigs {
