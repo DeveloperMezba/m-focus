@@ -6,7 +6,7 @@
   <path d="M256 142 A114 114 0 1 1 142 256"
         fill="none" stroke="#FFFFFF" stroke-width="42"
         stroke-linecap="round"/>
-  <circle cx="142" cy="230" r="26" fill="#FFFFFF"/>
+  <circle cx="142" cy="256" r="21" fill="#FFFFFF"/>
   <path d="M205 304 V211 L256 265 L307 211 V304"
         fill="none" stroke="#FFFFFF" stroke-width="21"
         stroke-linecap="round" stroke-linejoin="round"/>
