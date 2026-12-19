@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title">
   <title id="title">M-Focus app icon</title>
-  <rect width="512" height="512" fill="#2E2A3B"/>
-  <path d="M132 354V158L256 286L380 158V354"
-        fill="none" stroke="#FFFFFF" stroke-width="48"
+  <rect width="512" height="512" rx="96" fill="#303030"/>
+  <circle cx="256" cy="256" r="114" fill="none" stroke="#FFFFFF" stroke-opacity="0.34" stroke-width="42"/>
+  <path d="M256 142 A114 114 0 1 1 142 256"
+        fill="none" stroke="#FFFFFF" stroke-width="42"
+        stroke-linecap="round"/>
+  <circle cx="142" cy="230" r="26" fill="#FFFFFF"/>
+  <path d="M205 304 V211 L256 265 L307 211 V304"
+        fill="none" stroke="#FFFFFF" stroke-width="21"
         stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
