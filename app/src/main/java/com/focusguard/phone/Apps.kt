@@ -25,7 +25,7 @@ object Apps {
     val AI_ALL: Set<String> = AI_PRESETS.toSet() +
         setOf("com.google.android.googlequicksearchbox", "com.google.android.apps.googleassistant")
 
-    /** Chrome variants may be chosen explicitly; other browsers remain excluded from focus extras. */
+    /** Chrome variants are included in the explicit app hints; other browsers may also be selected. */
     val CHROME_PACKAGES: Set<String> = setOf(
         "com.android.chrome",
         "com.chrome.beta",
@@ -116,11 +116,11 @@ object Apps {
     }
 
     /**
-     * Extras explicitly selected by the user. Social apps stay blocked; Chrome is selectable,
-     * while other browsers remain excluded because they can open social websites.
+     * Extras explicitly selected by the user. Social apps stay blocked.
+     * Browser-capable apps are selectable because Focus Mode filters social-site DNS globally.
      */
     fun effectiveExtras(c: Context): Set<String> =
-        (getExtras(c) - BLOCKED - (browserPackages(c) - CHROME_PACKAGES)).take(MAX_EXTRAS).toSet()
+        (getExtras(c) - BLOCKED).take(MAX_EXTRAS).toSet()
 
     /** Pre-installed packages. Used to stay away from system screens we don't recognise. */
     fun isSystemPackage(c: Context, pkg: String): Boolean = runCatching {

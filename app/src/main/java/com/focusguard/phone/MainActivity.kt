@@ -1,10 +1,12 @@
 package com.focusguard.phone
 
+import android.app.Activity
 import android.content.ComponentName
 import android.graphics.BitmapFactory
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.net.VpnService
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
@@ -12,6 +14,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -66,6 +69,18 @@ class HomeState(ctx: Context) {
 
 class MainActivity : ComponentActivity() {
     private var refresh by mutableIntStateOf(0)
+    private var pendingFocusStart: (() -> Unit)? = null
+
+    private val vpnPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val start = pendingFocusStart
+            pendingFocusStart = null
+            if (result.resultCode == Activity.RESULT_OK) {
+                start?.invoke()
+            } else {
+                Toast.makeText(this, "VPN permission is required to start M Focus.", Toast.LENGTH_LONG).show()
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -91,11 +106,26 @@ class MainActivity : ComponentActivity() {
                         Column(Modifier.fillMaxSize().statusBarsPadding()) {
                             Box(Modifier.weight(1f)) {
                                 if (tab == 0) {
-                                    Home(home, refresh, { showSettings = true }) {
-                                        GuardService.instance?.onSessionStarted()
+                                    Home(
+                                        home,
+                                        refresh,
+                                        { showSettings = true },
+                                        onRequestStart = { startSession ->
+                                            val consentIntent = VpnService.prepare(this@MainActivity)
+                                            if (consentIntent == null) {
+                                                startSession()
+                                            } else {
+                                                pendingFocusStart = startSession
+                                                vpnPermissionLauncher.launch(consentIntent)
+                                            }
+                                        },
+                                    ) {
+                                        // Start the VPN/keep-alive service before the accessibility
+                                        // guard allows any selected app to come to the foreground.
                                         runCatching {
                                             ContextCompat.startForegroundService(this@MainActivity, Intent(this@MainActivity, KeepAliveService::class.java))
                                         }
+                                        GuardService.instance?.onSessionStarted()
                                         finishAndRemoveTask()
                                     }
                                 } else {
@@ -241,7 +271,13 @@ fun DockRow(slots: List<AppItem?>, onEdit: () -> Unit) {
 // ---------------------------------------------------------------- Focus tab
 
 @Composable
-fun Home(state: HomeState, refresh: Int, onSettings: () -> Unit, onStarted: () -> Unit) {
+fun Home(
+    state: HomeState,
+    refresh: Int,
+    onSettings: () -> Unit,
+    onRequestStart: (startSession: () -> Unit) -> Unit,
+    onStarted: () -> Unit,
+) {
     val ctx = LocalContext.current
     var showPicker by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
@@ -388,9 +424,11 @@ fun Home(state: HomeState, refresh: Int, onSettings: () -> Unit, onStarted: () -
         confirmButton = {
             TextButton({
                 confirm = false
-                Session.start(ctx, state.minutes, if (breakWorks) state.breakEvery else 0, state.breakLen)
-                NotificationBlocker.instance?.sweep()
-                onStarted()
+                onRequestStart {
+                    Session.start(ctx, state.minutes, if (breakWorks) state.breakEvery else 0, state.breakLen)
+                    NotificationBlocker.instance?.sweep()
+                    onStarted()
+                }
             }) { Text("Start") }
         },
         dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } },
@@ -500,11 +538,11 @@ fun AppPicker(onClose: () -> Unit) {
             launchable.putIfAbsent(pkg, pm.getApplicationLabel(appInfo).toString())
         }
 
-        // Keep social apps blocked and exclude browsers other than Chrome.
-        val blockedBrowsers = Apps.browserPackages(ctx) - Apps.CHROME_PACKAGES
+        // Browsers and apps with embedded WebViews are selectable; DNS filtering protects them
+        // at the network layer during a focus session.
         launchable.entries
             .filter { (pkg, _) ->
-                pkg != ctx.packageName && pkg !in Apps.BLOCKED && pkg !in blockedBrowsers
+                pkg != ctx.packageName && pkg !in Apps.BLOCKED
             }
             .map { it.key to it.value }
             .sortedBy { it.second.lowercase() }
@@ -519,12 +557,6 @@ fun AppPicker(onClose: () -> Unit) {
                     "Choose up to ${Apps.MAX_EXTRAS} apps to keep available during a focus session.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp,
-                )
-                Text(
-                    "Chrome can open websites, including social sites. Add it only when you need browser access. " +
-                        "Selecting the Google app also allows Google Search and anything reachable through it.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 11.sp,
                 )
                 LazyColumn(Modifier.heightIn(max = 340.dp)) {
                     items(apps) { (pkg, label) ->
@@ -912,14 +944,15 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
 @Composable
 private fun AttemptedAppsCard(ctx: Context, attempts: List<Pair<String, Int>>, total: Int) {
     GlassCard {
-        Text("Attempted apps", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Attempts", color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (total == 0) {
-            Text("No app attempts recorded. Nice focus!", fontSize = 16.sp)
+            Text("No app or website attempts recorded. Nice focus!", fontSize = 16.sp)
         } else {
             Text("$total attempts", fontSize = 18.sp)
-            attempts.take(5).forEach { (pkg, count) ->
+            attempts.take(5).forEach { (key, count) ->
+                val label = if (key.startsWith("website:")) key.removePrefix("website:") else appLabel(ctx, key)
                 Row(Modifier.fillMaxWidth()) {
-                    Text(appLabel(ctx, pkg), Modifier.weight(1f))
+                    Text(label, Modifier.weight(1f))
                     Text("$count", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }

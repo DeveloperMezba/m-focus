@@ -152,8 +152,12 @@ class GuardService : AccessibilityService() {
         checkCallReturn()
     }
 
-    private fun isAllowed(pkg: String?): Boolean =
-        pkg != null && (pkg in Apps.allowedApps(this) || pkg in tempAllowed)
+    private fun isAllowed(pkg: String?): Boolean {
+        if (pkg == null || (pkg !in Apps.allowedApps(this) && pkg !in tempAllowed)) return false
+        // Fail closed: if the DNS VPN stops, do not leave an allowed app/WebView unprotected.
+        // Emergency calling and the dialer remain available.
+        return Apps.isCallUi(this, pkg, "") || KeepAliveService.isTunnelActive()
+    }
 
     private val screenOn = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
@@ -259,6 +263,15 @@ class GuardService : AccessibilityService() {
             sessionStartedInner()
         } catch (t: Throwable) {
             Diag.logCrash(this, t)
+        }
+    }
+
+    /** A lost DNS tunnel must immediately put the focus lock back over the current app. */
+    fun onFilteringStopped() {
+        handler.post {
+            if (Session.isActive(this) && !onBreak && !KeepAliveService.isTunnelActive()) {
+                showBlocker(force = true)
+            }
         }
     }
 

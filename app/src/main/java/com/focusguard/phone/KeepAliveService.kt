@@ -3,59 +3,298 @@ package com.focusguard.phone
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.Service
 import android.content.Intent
-import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.VpnService
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.content.pm.ServiceInfo
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * While a session runs: an ongoing notification ("M Focus, focus session running" with a countdown).
- * Phones kill background apps when the screen is off; a foreground service makes that much less likely.
+ * The session foreground service also owns a DNS-only VPN. Only packets sent to the
+ * synthetic DNS server enter the TUN; all other app traffic remains on Android's normal path.
  */
-class KeepAliveService : Service() {
-    private val handler = Handler(Looper.getMainLooper())
+class KeepAliveService : VpnService() {
+    companion object {
+        @Volatile private var tunnelReady = false
+        fun isTunnelActive(): Boolean = tunnelReady
+    }
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
+    private var tunnel: ParcelFileDescriptor? = null
+    private var tunnelThread: Thread? = null
+    private var dnsSocket: DatagramSocket? = null
+    @Volatile private var tunnelRunning = false
+    @Volatile private var upstreamDns: InetAddress? = null
+    @Volatile private var underlyingNetwork: Network? = null
+    private var callbackRegistered = false
+    private val knownDns = ConcurrentHashMap<Network, InetAddress>()
+    private val lastSiteAttempts = HashMap<String, Long>()
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            updateUnderlyingNetwork(network)
+        }
+
+        override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+            updateUnderlyingNetwork(network, linkProperties)
+        }
+
+        override fun onLost(network: Network) {
+            knownDns.remove(network)
+            if (underlyingNetwork == network) chooseUnderlyingNetwork()
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = super.onBind(intent)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val active = Session.isActive(this)
-        // startForeground() must come first, even when there is nothing to do: the caller used
-        // startForegroundService(), so stopping before promoting to foreground crashes the app.
+        // startForeground() must come first, even when there is nothing to do.
         runCatching {
             val n = notification(active)
-            if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-            else startForeground(1, n)
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
+            } else {
+                startForeground(1, n)
+            }
         }
         if (!active) {
-            Session.complete(this)       // session ended while nobody was watching: save the minutes
+            Session.complete(this)
+            stopTunnel()
             runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             stopSelf()
             return START_NOT_STICKY
         }
+
         handler.removeCallbacksAndMessages(null)
-        handler.postDelayed({ stopSelf() }, Session.remainingMs(this) + 2000)
+        if (tunnel == null && !startTunnel()) {
+            tunnelReady = false
+            GuardService.instance?.onFilteringStopped()
+        }
+        handler.postDelayed({
+            if (!Session.isActive(this)) {
+                stopTunnel()
+                stopSelf()
+            }
+        }, Session.remainingMs(this) + 2000)
         return START_STICKY
+    }
+
+    private fun startTunnel(): Boolean {
+        return try {
+            val activeNetwork = connectivity.activeNetwork ?: return false
+            updateUnderlyingNetwork(activeNetwork)
+            if (upstreamDns == null) return false
+
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            runCatching {
+                connectivity.registerNetworkCallback(request, networkCallback)
+                callbackRegistered = true
+            }
+
+            val pfd = Builder()
+                .setSession("M Focus")
+                .setMtu(1500)
+                .addAddress("10.77.0.1", 32)
+                .addDnsServer("10.77.0.2")
+                .addRoute("10.77.0.2", 32)
+                .establish() ?: return false
+
+            tunnel = pfd
+            underlyingNetwork?.let { runCatching { setUnderlyingNetworks(arrayOf(it)) } }
+
+            val socket = DatagramSocket()
+            if (!protect(socket)) {
+                socket.close()
+                stopTunnel()
+                return false
+            }
+            socket.soTimeout = 2500
+            dnsSocket = socket
+
+            tunnelRunning = true
+            tunnelReady = true
+            val worker = Thread({ readDnsPackets(pfd, socket) }, "MFocus-DNS")
+            worker.priority = Thread.MIN_PRIORITY
+            tunnelThread = worker
+            worker.start()
+            true
+        } catch (t: Throwable) {
+            Diag.logCrash(this, t)
+            stopTunnel()
+            false
+        }
+    }
+
+    private fun updateUnderlyingNetwork(network: Network, props: LinkProperties? = null) {
+        val caps = runCatching { connectivity.getNetworkCapabilities(network) }.getOrNull() ?: return
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
+        val link = props ?: runCatching { connectivity.getLinkProperties(network) }.getOrNull() ?: return
+        val dns = link.dnsServers.firstOrNull() ?: return
+        knownDns[network] = dns
+        if (underlyingNetwork == null || network == connectivity.activeNetwork) {
+            underlyingNetwork = network
+            upstreamDns = dns
+            if (tunnel != null) runCatching { setUnderlyingNetworks(arrayOf(network)) }
+        }
+    }
+
+    private fun chooseUnderlyingNetwork() {
+        val choice = knownDns.entries.firstOrNull()
+        underlyingNetwork = choice?.key
+        upstreamDns = choice?.value
+        choice?.key?.let { network ->
+            if (tunnel != null) runCatching { setUnderlyingNetworks(arrayOf(network)) }
+        }
+        if (choice == null) {
+            tunnelReady = false
+            GuardService.instance?.onFilteringStopped()
+        }
+    }
+
+    private fun readDnsPackets(pfd: ParcelFileDescriptor, socket: DatagramSocket) {
+        try {
+            val input = FileInputStream(pfd.fileDescriptor)
+            val output = FileOutputStream(pfd.fileDescriptor)
+            val buffer = ByteArray(32767)
+            while (tunnelRunning && Session.isActive(this)) {
+                val length = input.read(buffer)
+                if (length <= 0) continue
+                val query = Ipv4UdpDnsPacket.parse(buffer, length) ?: continue
+                val host = DnsWire.questionName(query.dnsMessage) ?: continue
+                val blockedDomain = SocialSiteBlocklist.matchingDomain(host)
+                val response = if (
+                    blockedDomain != null &&
+                    Session.isActive(this) &&
+                    !Session.phase(this).onBreak
+                ) {
+                    recordWebsiteAttempt(blockedDomain)
+                    DnsWire.nxdomain(query.dnsMessage)
+                } else {
+                    forwardDns(query.dnsMessage, socket)
+                } ?: continue
+
+                val packet = Ipv4UdpDnsPacket.response(query, response) ?: continue
+                output.write(packet)
+            }
+        } catch (e: IOException) {
+            if (tunnelRunning) Diag.logCrash(this, e)
+        } catch (t: Throwable) {
+            if (tunnelRunning) Diag.logCrash(this, t)
+        } finally {
+            tunnelReady = false
+            if (Session.isActive(this)) GuardService.instance?.onFilteringStopped()
+        }
+    }
+
+    private fun recordWebsiteAttempt(domain: String) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val last = lastSiteAttempts[domain] ?: 0L
+        if (now - last < 4000L) return
+        lastSiteAttempts[domain] = now
+        Session.logAttempt(this, "website:" + domain)
+    }
+
+    private fun forwardDns(query: ByteArray, socket: DatagramSocket): ByteArray? {
+        val server = upstreamDns ?: return null
+        return try {
+            socket.send(DatagramPacket(query, query.size, server, 53))
+            val data = ByteArray(4096)
+            val packet = DatagramPacket(data, data.size)
+            socket.receive(packet)
+            if (packet.address != server || packet.port != 53 || packet.length < 12) return null
+            val response = packet.data.copyOf(packet.length)
+            if (DnsWire.isTruncated(response)) forwardDnsOverTcp(query, server) ?: response else response
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    private fun forwardDnsOverTcp(query: ByteArray, server: InetAddress): ByteArray? {
+        val socket = Socket()
+        return try {
+            if (!protect(socket)) return null
+            socket.connect(InetSocketAddress(server, 53), 2500)
+            socket.soTimeout = 2500
+            val output = DataOutputStream(socket.getOutputStream())
+            output.writeShort(query.size)
+            output.write(query)
+            output.flush()
+            val input = DataInputStream(socket.getInputStream())
+            val responseLength = input.readUnsignedShort()
+            if (responseLength < 12) return null
+            val response = ByteArray(responseLength)
+            input.readFully(response)
+            response
+        } catch (_: IOException) {
+            null
+        } finally {
+            runCatching { socket.close() }
+        }
+    }
+
+    private fun stopTunnel() {
+        tunnelRunning = false
+        tunnelReady = false
+        runCatching { dnsSocket?.close() }
+        dnsSocket = null
+        runCatching { tunnel?.close() }
+        tunnel = null
+        tunnelThread?.interrupt()
+        tunnelThread = null
+        if (callbackRegistered) {
+            runCatching { connectivity.unregisterNetworkCallback(networkCallback) }
+            callbackRegistered = false
+        }
+        knownDns.clear()
+        upstreamDns = null
+        underlyingNetwork = null
+        lastSiteAttempts.clear()
     }
 
     private fun notification(active: Boolean): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
-            nm.createNotificationChannel(NotificationChannel("session", "Focus session", NotificationManager.IMPORTANCE_LOW))
+            nm.createNotificationChannel(
+                NotificationChannel("session", "Focus session", NotificationManager.IMPORTANCE_LOW)
+            )
         }
-        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "session") else Notification.Builder(this)
-        b.setSmallIcon(android.R.drawable.ic_lock_idle_lock)
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "session")
+        else Notification.Builder(this)
+        builder.setSmallIcon(android.R.drawable.ic_lock_idle_lock)
             .setContentTitle("M Focus")
             .setContentText(if (active) "Focus session running" else "Finishing session")
             .setOngoing(true)
-        if (active) b.setShowWhen(true).setWhen(Session.endAt(this)).setUsesChronometer(true).setChronometerCountDown(true)
-        return b.build()
+        if (active) builder.setShowWhen(true).setWhen(Session.endAt(this))
+            .setUsesChronometer(true).setChronometerCountDown(true)
+        return builder.build()
     }
 
     override fun onDestroy() {
-        if (Session.endAt(this) > 0) Session.complete(this)   // never lose a finished session
+        stopTunnel()
+        if (Session.endAt(this) > 0) Session.complete(this)
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
