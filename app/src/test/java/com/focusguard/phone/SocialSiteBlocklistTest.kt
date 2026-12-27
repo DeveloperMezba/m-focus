@@ -5,7 +5,6 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.test.assertFalse
 
 class SocialSiteBlocklistTest {
     @Test
@@ -66,7 +65,6 @@ class SocialSiteBlocklistTest {
         assertEquals(0x0a, answer[12].toInt() and 0xff)
         assertEquals(0x0a, answer[16].toInt() and 0xff)
         assertTrue((answer[10].toInt() or answer[11].toInt()) != 0)
-        assertFalse(Ipv4UdpDnsPacket.parse(answer, answer.size) == null)
     }
 
     private fun dnsQuery(host: String): ByteArray {

@@ -48,7 +48,7 @@ class KeepAliveService : VpnService() {
     @Volatile private var underlyingNetwork: Network? = null
     private var callbackRegistered = false
     private val knownDns = ConcurrentHashMap<Network, InetAddress>()
-    private val lastSiteAttempts = HashMap<String, Long>()
+    private val lastSiteAttempts = ConcurrentHashMap<String, Long>()
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
@@ -138,12 +138,12 @@ class KeepAliveService : VpnService() {
             dnsSocket = socket
 
             tunnelRunning = true
-            tunnelReady = true
-            GuardService.instance?.onFilteringStarted()
             val worker = Thread({ readDnsPackets(pfd, socket) }, "MFocus-DNS")
             worker.priority = Thread.MIN_PRIORITY
             tunnelThread = worker
             worker.start()
+            tunnelReady = true
+            GuardService.instance?.onFilteringStarted()
             true
         } catch (t: Throwable) {
             Diag.logCrash(this, t)
