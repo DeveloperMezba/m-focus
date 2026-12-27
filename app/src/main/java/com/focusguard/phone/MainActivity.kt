@@ -303,7 +303,7 @@ fun Home(
     val breakWorks = state.breakOn && Session.hasBreak(state.minutes, state.breakEvery, state.breakLen)
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val tabletLayout = maxWidth >= 720.dp
+        val tabletLayout = maxWidth >= 600.dp
 
         if (tabletLayout) {
             // Tablets keep the same vertical reading order as phones, but use the full
