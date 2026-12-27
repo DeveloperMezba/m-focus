@@ -367,10 +367,10 @@ fun Home(
     if (showPicker) AppPicker { showPicker = false }
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
-        title = { Text("Start \${state.minutes} minutes?") },
+        title = { Text("Start ${state.minutes} minutes?") },
         text = {
             Text(
-                if (breakWorks) "Break every \${state.breakEvery} min for \${state.breakLen} min. You can't stop it early."
+                if (breakWorks) "Break every ${state.breakEvery} min for ${state.breakLen} min. You can't stop it early."
                 else "You can't stop it early."
             )
         },
@@ -392,7 +392,7 @@ fun Home(
 private fun HomeHeader(today: Int, onSettings: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("M Focus", fontSize = 26.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-        Text("\${today / 60} h \${today % 60} min today", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("${today / 60} h ${today % 60} min today", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(6.dp))
         GearIcon(onSettings)
     }
@@ -410,7 +410,7 @@ private fun HomeSetupCards(
     if (stop != null) GlassCard {
         Text("Protection stopped", fontWeight = FontWeight.Medium)
         Text(
-            "At \${hhmm(stop.first)}: \${stop.second}. Check battery and autostart settings for M Focus.",
+            "At ${hhmm(stop.first)}: ${stop.second}. Check battery and autostart settings for M Focus.",
             color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp,
         )
         TextButton(onStopSeen) { Text("OK") }
@@ -432,7 +432,7 @@ private fun HomeSetupCards(
     ) {
         runCatching {
             ctx.startActivity(
-                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:\${ctx.packageName}"))
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))
             )
         }.onFailure {
             runCatching { ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
@@ -460,7 +460,7 @@ private fun BreakSettingsCard(ctx: Context, state: HomeState, breakWorks: Boolea
             Column(Modifier.weight(1f)) {
                 Text("Breaks", fontWeight = FontWeight.Medium)
                 Text(
-                    if (state.breakOn) "Every \${state.breakEvery} min, \${state.breakLen} min break" else "Off",
+                    if (state.breakOn) "Every ${state.breakEvery} min, ${state.breakLen} min break" else "Off",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -479,7 +479,7 @@ private fun BreakSettingsCard(ctx: Context, state: HomeState, breakWorks: Boolea
                             state.breakEvery = value
                             Session.savePrefBreak(ctx, state.breakOn, state.breakEvery, state.breakLen)
                         },
-                        label = { Text("\$value") },
+                        label = { Text("$value") },
                     )
                 }
             }
@@ -492,7 +492,7 @@ private fun BreakSettingsCard(ctx: Context, state: HomeState, breakWorks: Boolea
                             state.breakLen = value
                             Session.savePrefBreak(ctx, state.breakOn, state.breakEvery, state.breakLen)
                         },
-                        label = { Text("\$value") },
+                        label = { Text("$value") },
                     )
                 }
             }
@@ -510,7 +510,7 @@ private fun AllowedAppsCard(extras: Int, slots: List<AppItem?>, onChoose: () -> 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Always allowed", fontWeight = FontWeight.Medium)
-                Text("\$extras / \${Apps.MAX_EXTRAS} chosen", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("$extras / ${Apps.MAX_EXTRAS} chosen", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             FilledTonalButton(onChoose) { Text("Choose apps") }
         }
