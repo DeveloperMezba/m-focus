@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -186,7 +187,7 @@ fun GlassCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.()
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(24.dp),
     ) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+        Column(Modifier.padding(if (LocalConfiguration.current.screenWidthDp >= 600) 12.dp else 18.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
     }
 }
 
@@ -305,42 +306,30 @@ fun Home(
         val tabletLayout = maxWidth >= 720.dp
 
         if (tabletLayout) {
-            // Wide layouts use two balanced columns. The dial is constrained by both its
-            // column width and the actual available height, so it cannot dominate a tablet.
+            // Tablets keep the same vertical reading order as phones, but use the full
+            // available page height. No side-by-side columns and no nested scrolling.
             Column(
-                Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 HomeHeader(today, onSettings)
-                Row(
+                BoxWithConstraints(
                     Modifier.weight(1f).fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Column(
-                        Modifier.weight(0.94f).fillMaxHeight(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                            val dialSize = minOf(maxWidth * 0.92f, maxHeight * 0.72f, 420.dp)
-                            Dial(
-                                state.minutes,
-                                { state.minutes = it },
-                                Modifier.size(dialSize).align(Alignment.Center),
-                            )
-                        }
-                        HomeQuickTimePresets(state)
-                    }
-
-                    Column(
-                        Modifier.weight(1.06f).fillMaxHeight().verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        HomeSetupCards(ctx, stop, { Diag.markSeen(ctx); stopSeen++ }, a11y, notif, battery)
-                        BreakSettingsCard(ctx, state, breakWorks)
-                        AllowedAppsCard(extras, slots) { showPicker = true }
-                        HomeStartButton(ready) { confirm = true }
-                    }
+                    val dialSize = minOf(maxWidth * 0.58f, maxHeight * 0.92f, 340.dp)
+                    Dial(
+                        state.minutes,
+                        { state.minutes = it },
+                        Modifier.size(dialSize),
+                    )
                 }
+                HomeQuickTimePresets(state)
+                HomeSetupCards(ctx, stop, { Diag.markSeen(ctx); stopSeen++ }, a11y, notif, battery)
+                BreakSettingsCard(ctx, state, breakWorks)
+                AllowedAppsCard(extras, slots) { showPicker = true }
+                HomeStartButton(ready) { confirm = true }
             }
         } else {
             // Phone layout remains vertically scrollable, with a maximum dial size for
@@ -683,14 +672,16 @@ fun AppPicker(onClose: () -> Unit) {
 @Composable
 fun SettingsScreen(themeIdx: Int, onTheme: (Int) -> Unit, onAbout: () -> Unit, onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val tabletLayout = LocalConfiguration.current.screenWidthDp >= 600
     var haptic by remember { mutableStateOf(AppSettings.haptic(ctx)) }
     var click by remember { mutableStateOf(AppSettings.click(ctx)) }
     var dailyGoal by remember { mutableIntStateOf(AppSettings.dailyGoal(ctx)) }
     val stop = remember { Diag.lastStop(ctx) }
     val crash = remember { Diag.lastCrash(ctx) }
     Column(
-        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+            .then(if (tabletLayout) Modifier.padding(horizontal = 28.dp, vertical = 12.dp) else Modifier.verticalScroll(rememberScrollState()).padding(24.dp)),
+        verticalArrangement = Arrangement.spacedBy(if (tabletLayout) 8.dp else 16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onBack) { Text("\u2039 Back") }
@@ -799,6 +790,7 @@ private suspend fun loadAuthorAvatar(ctx: Context): android.graphics.Bitmap? = w
 @Composable
 fun AboutScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val tabletLayout = LocalConfiguration.current.screenWidthDp >= 600
     val appIcon = remember {
         runCatching {
             ctx.packageManager.getApplicationIcon(ctx.packageName).toBitmap(144, 144).asImageBitmap()
@@ -811,8 +803,8 @@ fun AboutScreen(onBack: () -> Unit) {
 
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-            .verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .then(if (tabletLayout) Modifier.padding(horizontal = 28.dp, vertical = 12.dp) else Modifier.verticalScroll(rememberScrollState()).padding(24.dp)),
+        verticalArrangement = Arrangement.spacedBy(if (tabletLayout) 8.dp else 16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onBack) { Text("\u2039 Back") }
@@ -878,6 +870,7 @@ fun appLabel(ctx: Context, pkg: String): String =
 @Composable
 fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
     val ctx = LocalContext.current
+    val tabletLayout = LocalConfiguration.current.screenWidthDp >= 600
     var period by remember { mutableStateOf("Day") }
     var selectedDate by remember { mutableStateOf(java.time.LocalDate.now()) }
     var periodMenu by remember { mutableStateOf(false) }
@@ -917,8 +910,8 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
     }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        Modifier.fillMaxSize().then(if (tabletLayout) Modifier.padding(horizontal = 28.dp, vertical = 12.dp) else Modifier.verticalScroll(rememberScrollState()).padding(24.dp)),
+        verticalArrangement = Arrangement.spacedBy(if (tabletLayout) 8.dp else 16.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Reports", fontSize = 26.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
@@ -1077,7 +1070,7 @@ private fun MonthCalendar(days: List<DayStat>, goal: Int) {
                     val alpha = if (day == null || day.focusMin == 0) 0.07f
                         else (0.12f + 0.48f * (day.focusMin.toFloat() / goal).coerceIn(0f, 1f))
                     Box(
-                        Modifier.weight(1f).padding(2.dp).height(38.dp)
+                        Modifier.weight(1f).padding(2.dp).height(if (LocalConfiguration.current.screenWidthDp >= 600) 25.dp else 38.dp)
                             .clip(RoundedCornerShape(9.dp))
                             .background(Color.White.copy(alpha = alpha)),
                         contentAlignment = Alignment.Center,
@@ -1130,7 +1123,7 @@ fun WeekChart(days: List<DayStat>) {
     val maxMin = maxOf(60, days.maxOf { it.focusMin })
     val dim = Color(0x22FFFFFF)
     Column {
-        Canvas(Modifier.fillMaxWidth().height(110.dp)) {
+        Canvas(Modifier.fillMaxWidth().height(if (LocalConfiguration.current.screenWidthDp >= 600) 72.dp else 110.dp)) {
             val slot = size.width / days.size
             val bw = slot * 0.5f
             days.forEachIndexed { i, d ->
