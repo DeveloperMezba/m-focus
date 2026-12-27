@@ -119,6 +119,7 @@ class KeepAliveService : VpnService() {
             val pfd = Builder()
                 .setSession("M Focus")
                 .setMtu(1500)
+                .setBlocking(true)
                 .addAddress("10.77.0.1", 32)
                 .addDnsServer("10.77.0.2")
                 .addRoute("10.77.0.2", 32)
