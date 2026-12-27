@@ -5,10 +5,12 @@ on:
     branches:
       - main
       - master
+      - automation/android-cicd-test-20261124
   pull_request:
     branches:
       - main
       - master
+      - automation/android-cicd-test-20261124
   workflow_dispatch:
     inputs:
       app_version_code:
@@ -88,7 +90,7 @@ jobs:
           echo "KEYSTORE_FILE=$keystore" >> "$GITHUB_ENV"
 
       - name: Build Debug APK
-        run: gradle clean assembleDebug --stacktrace
+        run: gradle clean testDebugUnitTest assembleDebug --stacktrace
         env:
           APP_VERSION_CODE: ${{ inputs.app_version_code }}
           APP_VERSION_NAME: ${{ inputs.app_version_name }}
