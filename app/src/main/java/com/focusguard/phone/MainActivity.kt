@@ -287,12 +287,13 @@ fun Home(
     var confirm by remember { mutableStateOf(false) }
     var stopSeen by remember { mutableIntStateOf(0) }
 
-    var tick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) { while (true) { delay(1000); tick++ } }   // notice permission changes while the app is open
-    // "Listed in settings" is not enough: the service must actually be connected.
-    val a11y = remember(refresh, tick) { a11yEnabled(ctx) && GuardService.instance != null }
-    val battery = remember(refresh, tick) { batteryOk(ctx) }
-    val notif = remember(refresh, tick) { NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName) }
+    // Permission settings are opened externally. MainActivity increments refresh in onResume(),
+    // so polling every second here only caused avoidable recompositions while Home was visible.
+    val a11y = remember(refresh) { a11yEnabled(ctx) && GuardService.instance != null }
+    val battery = remember(refresh) { batteryOk(ctx) }
+    val notif = remember(refresh) {
+        NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName)
+    }
     val slots = remember(refresh, showPicker) { Apps.dockSlots(ctx) }
     val extras = remember(refresh, showPicker) { Apps.effectiveExtras(ctx).size }
     val today = remember(refresh) { Session.todayMinutes(ctx) }
@@ -300,128 +301,76 @@ fun Home(
     val ready = a11y && notif && battery
     val breakWorks = state.breakOn && Session.hasBreak(state.minutes, state.breakEvery, state.breakLen)
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("M Focus", fontSize = 26.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-            Text("${today / 60} h ${today % 60} min today", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.width(6.dp))
-            GearIcon(onSettings)
-        }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val tabletLayout = maxWidth >= 720.dp
 
-        if (stop != null) GlassCard {
-            Text("Protection stopped", fontWeight = FontWeight.Medium)
-            Text(
-                "At ${hhmm(stop.first)}: ${stop.second}. Check battery and autostart settings for M Focus.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp,
-            )
-            TextButton({ Diag.markSeen(ctx); stopSeen++ }) { Text("OK") }
-        }
+        if (tabletLayout) {
+            // Wide layouts use two balanced columns. The dial is constrained by both its
+            // column width and the actual available height, so it cannot dominate a tablet.
+            Column(
+                Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                HomeHeader(today, onSettings)
+                Row(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                ) {
+                    Column(
+                        Modifier.weight(0.94f).fillMaxHeight(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                            val dialSize = minOf(maxWidth * 0.92f, maxHeight * 0.72f, 420.dp)
+                            Dial(
+                                state.minutes,
+                                { state.minutes = it },
+                                Modifier.size(dialSize).align(Alignment.Center),
+                            )
+                        }
+                        HomeQuickTimePresets(state)
+                    }
 
-        if (!a11y) SetupRow(
-            "1. Turn on accessibility",
-            if (a11yEnabled(ctx)) "It stopped. Turn it off and on again." else "Needed to close blocked apps.",
-            "Open settings",
-        ) { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-
-        if (!notif) SetupRow(
-            "2. Allow notification access",
-            "Needed to hide social notifications.",
-            "Open settings",
-        ) { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-
-        if (!battery) SetupRow(
-            "3. Disable battery optimization",
-            "Keeps M Focus running.",
-            "Allow",
-        ) {
-            runCatching {
-                ctx.startActivity(
-                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))
-                )
-            }.onFailure {
-                // Some phones (and the Play-policy-safe Android builds) reject the direct request.
-                runCatching { ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
-            }
-        }
-
-        Dial(state.minutes, { state.minutes = it }, Modifier.fillMaxWidth(0.8f).align(Alignment.CenterHorizontally))
-
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            listOf(60 to "1 h", 180 to "3 h", 360 to "6 h", 420 to "7 h").forEach { (m, label) ->
-                FilterChip(selected = state.minutes == m, onClick = { state.minutes = m }, label = { Text(label) })
-            }
-        }
-
-        // ---- Breaks: chosen here, together with the time, because it belongs to this session
-        GlassCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Breaks", fontWeight = FontWeight.Medium)
-                    Text(
-                        if (state.breakOn) "Every ${state.breakEvery} min, ${state.breakLen} min break" else "Off",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = state.breakOn, onCheckedChange = {
-                    state.breakOn = it
-                    Session.savePrefBreak(ctx, state.breakOn, state.breakEvery, state.breakLen)
-                })
-            }
-            if (state.breakOn) {
-                Text("Break every (min)", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    listOf(30, 45, 60, 90, 120).forEach { v ->
-                        FilterChip(selected = state.breakEvery == v, onClick = {
-                            state.breakEvery = v
-                            Session.savePrefBreak(ctx, state.breakOn, state.breakEvery, state.breakLen)
-                        }, label = { Text("$v") })
+                    Column(
+                        Modifier.weight(1.06f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        HomeSetupCards(ctx, stop, { Diag.markSeen(ctx); stopSeen++ }, a11y, notif, battery)
+                        BreakSettingsCard(ctx, state, breakWorks)
+                        AllowedAppsCard(extras, slots) { showPicker = true }
+                        HomeStartButton(ready) { confirm = true }
                     }
                 }
-                Text("Break length (min)", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(5, 10, 15, 20).forEach { v ->
-                        FilterChip(selected = state.breakLen == v, onClick = {
-                            state.breakLen = v
-                            Session.savePrefBreak(ctx, state.breakOn, state.breakEvery, state.breakLen)
-                        }, label = { Text("$v") })
-                    }
-                }
-                if (!breakWorks) Text(
-                    "This session is too short for a break.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp,
+            }
+        } else {
+            // Phone layout remains vertically scrollable, with a maximum dial size for
+            // larger phones and foldables. Small screens keep their familiar interaction.
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                HomeHeader(today, onSettings)
+                HomeSetupCards(ctx, stop, { Diag.markSeen(ctx); stopSeen++ }, a11y, notif, battery)
+                Dial(
+                    state.minutes,
+                    { state.minutes = it },
+                    Modifier.fillMaxWidth(0.8f).widthIn(max = 360.dp).align(Alignment.CenterHorizontally),
                 )
+                HomeQuickTimePresets(state)
+                BreakSettingsCard(ctx, state, breakWorks)
+                AllowedAppsCard(extras, slots) { showPicker = true }
+                HomeStartButton(ready) { confirm = true }
             }
         }
-
-        GlassCard {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Always allowed", fontWeight = FontWeight.Medium)
-                    Text("$extras / ${Apps.MAX_EXTRAS} chosen", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                FilledTonalButton({ showPicker = true }) { Text("Choose apps") }
-            }
-            Spacer(Modifier.height(4.dp))
-            DockRow(slots) { showPicker = true }
-        }
-
-        Button(
-            onClick = { confirm = true },
-            enabled = ready,
-            modifier = Modifier.fillMaxWidth().height(56.dp),
-        ) { Text(if (ready) "Start focus session" else "Finish setup first", fontSize = 16.sp) }
     }
 
     if (showPicker) AppPicker { showPicker = false }
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
-        title = { Text("Start ${state.minutes} minutes?") },
+        title = { Text("Start \${state.minutes} minutes?") },
         text = {
             Text(
-                if (breakWorks) "Break every ${state.breakEvery} min for ${state.breakLen} min. You can't stop it early."
+                if (breakWorks) "Break every \${state.breakEvery} min for \${state.breakLen} min. You can't stop it early."
                 else "You can't stop it early."
             )
         },
@@ -437,6 +386,146 @@ fun Home(
         },
         dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } },
     )
+}
+
+@Composable
+private fun HomeHeader(today: Int, onSettings: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("M Focus", fontSize = 26.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+        Text("\${today / 60} h \${today % 60} min today", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(6.dp))
+        GearIcon(onSettings)
+    }
+}
+
+@Composable
+private fun HomeSetupCards(
+    ctx: Context,
+    stop: Pair<Long, String>?,
+    onStopSeen: () -> Unit,
+    a11y: Boolean,
+    notif: Boolean,
+    battery: Boolean,
+) {
+    if (stop != null) GlassCard {
+        Text("Protection stopped", fontWeight = FontWeight.Medium)
+        Text(
+            "At \${hhmm(stop.first)}: \${stop.second}. Check battery and autostart settings for M Focus.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp,
+        )
+        TextButton(onStopSeen) { Text("OK") }
+    }
+    if (!a11y) SetupRow(
+        "1. Turn on accessibility",
+        if (a11yEnabled(ctx)) "It stopped. Turn it off and on again." else "Needed to close blocked apps.",
+        "Open settings",
+    ) { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+    if (!notif) SetupRow(
+        "2. Allow notification access",
+        "Needed to hide social notifications.",
+        "Open settings",
+    ) { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+    if (!battery) SetupRow(
+        "3. Disable battery optimization",
+        "Keeps M Focus running.",
+        "Allow",
+    ) {
+        runCatching {
+            ctx.startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:\${ctx.packageName}"))
+            )
+        }.onFailure {
+            runCatching { ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+        }
+    }
+}
+
+@Composable
+private fun HomeQuickTimePresets(state: HomeState) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        listOf(60 to "1 h", 180 to "3 h", 360 to "6 h", 420 to "7 h").forEach { (minutes, label) ->
+            FilterChip(
+                selected = state.minutes == minutes,
+                onClick = { state.minutes = minutes },
+                label = { Text(label) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun BreakSettingsCard(ctx: Context, state: HomeState, breakWorks: Boolean) {
+    GlassCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Breaks", fontWeight = FontWeight.Medium)
+                Text(
+                    if (state.breakOn) "Every \${state.breakEvery} min, \${state.breakLen} min break" else "Off",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = state.breakOn, onCheckedChange = {
+                state.breakOn = it
+                Session.savePrefBreak(ctx, state.breakOn, state.breakEvery, state.breakLen)
+            })
+        }
+        if (state.breakOn) {
+            Text("Break every (min)", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                listOf(30, 45, 60, 90, 120).forEach { value ->
+                    FilterChip(
+                        selected = state.breakEvery == value,
+                        onClick = {
+                            state.breakEvery = value
+                            Session.savePrefBreak(ctx, state.breakOn, state.breakEvery, state.breakLen)
+                        },
+                        label = { Text("\$value") },
+                    )
+                }
+            }
+            Text("Break length (min)", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(5, 10, 15, 20).forEach { value ->
+                    FilterChip(
+                        selected = state.breakLen == value,
+                        onClick = {
+                            state.breakLen = value
+                            Session.savePrefBreak(ctx, state.breakOn, state.breakEvery, state.breakLen)
+                        },
+                        label = { Text("\$value") },
+                    )
+                }
+            }
+            if (!breakWorks) Text(
+                "This session is too short for a break.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AllowedAppsCard(extras: Int, slots: List<AppItem?>, onChoose: () -> Unit) {
+    GlassCard {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Always allowed", fontWeight = FontWeight.Medium)
+                Text("\$extras / \${Apps.MAX_EXTRAS} chosen", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            FilledTonalButton(onChoose) { Text("Choose apps") }
+        }
+        Spacer(Modifier.height(4.dp))
+        DockRow(slots, onChoose)
+    }
+}
+
+@Composable
+private fun HomeStartButton(ready: Boolean, onStart: () -> Unit) {
+    Button(
+        onClick = onStart,
+        enabled = ready,
+        modifier = Modifier.fillMaxWidth().height(56.dp),
+    ) { Text(if (ready) "Start focus session" else "Finish setup first", fontSize = 16.sp) }
 }
 
 @Composable
@@ -460,7 +549,9 @@ fun Dial(minutes: Int, onChange: (Int) -> Unit, modifier: Modifier = Modifier) {
     val tickMinor = MaterialTheme.colorScheme.outline
     val current by rememberUpdatedState(minutes)
     val ctx = LocalContext.current
-    Box(modifier.aspectRatio(1f), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(modifier.aspectRatio(1f), contentAlignment = Alignment.Center) {
+        val valueFontSize = (maxWidth.value * 0.19f).coerceIn(32f, 60f).sp
+        val unitFontSize = (maxWidth.value * 0.055f).coerceIn(10f, 14f).sp
         Canvas(
             Modifier.fillMaxSize().pointerInput(Unit) {
                 var last = 0.0
@@ -511,9 +602,13 @@ fun Dial(minutes: Int, onChange: (Int) -> Unit, modifier: Modifier = Modifier) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 if (minutes < 60) "$minutes" else "%d:%02d".format(minutes / 60, minutes % 60),
-                fontSize = 60.sp, fontWeight = FontWeight.Light,
+                fontSize = valueFontSize, fontWeight = FontWeight.Light,
             )
-            Text(if (minutes < 60) "minutes" else "hours : minutes", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                if (minutes < 60) "minutes" else "hours : minutes",
+                fontSize = unitFontSize,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
