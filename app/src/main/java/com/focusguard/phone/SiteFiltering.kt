@@ -46,7 +46,7 @@ object DnsWire {
     private fun parseQuestion(message: ByteArray): Question? {
         if (message.size < 12) return null
         val flags = readU16(message, 2)
-        if ((flags and 0x8000) != 0 || readU16(message, 4) < 1) return null
+        if ((flags and 0x8000) != 0 || readU16(message, 4) != 1) return null
 
         var offset = 12
         val labels = ArrayList<String>()

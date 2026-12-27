@@ -61,7 +61,7 @@ object Apps {
         "com.zhiliaoapp.musically", "com.ss.android.ugc.trill",
         "com.twitter.android", "com.snapchat.android", "com.viber.voip",
         "com.imo.android.imoim", "com.discord", "com.reddit.frontpage",
-        "com.google.android.youtube", "com.linkedin.android", "com.pinterest",
+        "com.linkedin.android", "com.pinterest",
         "com.tencent.mm", "jp.naver.line.android", "com.skype.raider",
     )
 

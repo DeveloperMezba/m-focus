@@ -53,10 +53,12 @@ class KeepAliveService : VpnService() {
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             updateUnderlyingNetwork(network)
+            retryTunnelWhenReady()
         }
 
         override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
             updateUnderlyingNetwork(network, linkProperties)
+            retryTunnelWhenReady()
         }
 
         override fun onLost(network: Network) {
@@ -102,17 +104,17 @@ class KeepAliveService : VpnService() {
 
     private fun startTunnel(): Boolean {
         return try {
-            val activeNetwork = connectivity.activeNetwork ?: return false
-            updateUnderlyingNetwork(activeNetwork)
-            if (upstreamDns == null) return false
-
-            val request = NetworkRequest.Builder()
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                .build()
-            runCatching {
+            // Register first: if the device is briefly offline when Focus starts, the
+            // callback will retry once an Internet network and its DNS servers appear.
+            if (!callbackRegistered) {
+                val request = NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build()
                 connectivity.registerNetworkCallback(request, networkCallback)
                 callbackRegistered = true
             }
+            connectivity.activeNetwork?.let { updateUnderlyingNetwork(it) }
+            if (upstreamDns == null) return false
 
             val pfd = Builder()
                 .setSession("M Focus")
@@ -136,6 +138,7 @@ class KeepAliveService : VpnService() {
 
             tunnelRunning = true
             tunnelReady = true
+            GuardService.instance?.onFilteringStarted()
             val worker = Thread({ readDnsPackets(pfd, socket) }, "MFocus-DNS")
             worker.priority = Thread.MIN_PRIORITY
             tunnelThread = worker
@@ -145,6 +148,18 @@ class KeepAliveService : VpnService() {
             Diag.logCrash(this, t)
             stopTunnel()
             false
+        }
+    }
+
+    private fun retryTunnelWhenReady() {
+        if (!Session.isActive(this) || tunnel != null || !tunnelRunning.not()) return
+        handler.post {
+            if (Session.isActive(this) && tunnel == null) {
+                if (!startTunnel()) {
+                    tunnelReady = false
+                    GuardService.instance?.onFilteringStopped()
+                }
+            }
         }
     }
 
@@ -290,6 +305,13 @@ class KeepAliveService : VpnService() {
         if (active) builder.setShowWhen(true).setWhen(Session.endAt(this))
             .setUsesChronometer(true).setChronometerCountDown(true)
         return builder.build()
+    }
+
+    override fun onRevoke() {
+        stopTunnel()
+        GuardService.instance?.onFilteringStopped()
+        stopSelf()
+        super.onRevoke()
     }
 
     override fun onDestroy() {

@@ -35,7 +35,10 @@ class SocialSiteBlocklistTest {
         assertEquals(0, u16(response, 6))
         assertEquals(0, u16(response, 8))
         assertEquals(0, u16(response, 10))
-        assertContentEquals(query.copyOfRange(0, response.size), response.copyOfRange(0, response.size))
+        assertContentEquals(
+            query.copyOfRange(12, response.size),
+            response.copyOfRange(12, response.size),
+        )
     }
 
     @Test

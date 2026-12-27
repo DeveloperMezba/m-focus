@@ -275,6 +275,15 @@ class GuardService : AccessibilityService() {
         }
     }
 
+    /** Release the lock only after the DNS tunnel is fully established. */
+    fun onFilteringStarted() {
+        handler.post {
+            if (Session.isActive(this) && !onBreak && KeepAliveService.isTunnelActive()) {
+                if (isAllowed(lastPkg)) showChip() else showBlocker()
+            }
+        }
+    }
+
     private fun sessionStartedInner() {
         onBreak = false
         tempAllowed.clear()
