@@ -153,7 +153,7 @@ class KeepAliveService : VpnService() {
     }
 
     private fun retryTunnelWhenReady() {
-        if (!Session.isActive(this) || tunnel != null || !tunnelRunning.not()) return
+        if (!Session.isActive(this) || tunnel != null || tunnelRunning) return
         handler.post {
             if (Session.isActive(this) && tunnel == null) {
                 if (!startTunnel()) {
