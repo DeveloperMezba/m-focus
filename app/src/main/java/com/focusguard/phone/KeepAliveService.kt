@@ -89,7 +89,9 @@ class KeepAliveService : VpnService() {
         }
 
         handler.removeCallbacksAndMessages(null)
-        if (tunnel == null && !startTunnel()) {
+        if (!Apps.needsSiteFiltering(this)) {
+            stopTunnel()
+        } else if (tunnel == null && !startTunnel()) {
             tunnelReady = false
             GuardService.instance?.onFilteringStopped()
         }

@@ -111,12 +111,16 @@ class MainActivity : ComponentActivity() {
                                         refresh,
                                         { showSettings = true },
                                         onRequestStart = { startSession ->
-                                            val consentIntent = VpnService.prepare(this@MainActivity)
-                                            if (consentIntent == null) {
+                                            if (!Apps.needsSiteFiltering(this@MainActivity)) {
                                                 startSession()
                                             } else {
-                                                pendingFocusStart = startSession
-                                                vpnPermissionLauncher.launch(consentIntent)
+                                                val consentIntent = VpnService.prepare(this@MainActivity)
+                                                if (consentIntent == null) {
+                                                    startSession()
+                                                } else {
+                                                    pendingFocusStart = startSession
+                                                    vpnPermissionLauncher.launch(consentIntent)
+                                                }
                                             }
                                         },
                                     ) {

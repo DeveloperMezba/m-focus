@@ -156,7 +156,9 @@ class GuardService : AccessibilityService() {
         if (pkg == null || (pkg !in Apps.allowedApps(this) && pkg !in tempAllowed)) return false
         // Fail closed: if the DNS VPN stops, do not leave an allowed app/WebView unprotected.
         // Emergency calling and the dialer remain available.
-        return Apps.isCallUi(this, pkg, "") || KeepAliveService.isTunnelActive()
+        return Apps.isCallUi(this, pkg, "") ||
+            !Apps.needsSiteFiltering(this) ||
+            KeepAliveService.isTunnelActive()
     }
 
     private val screenOn = object : BroadcastReceiver() {
@@ -269,7 +271,8 @@ class GuardService : AccessibilityService() {
     /** A lost DNS tunnel must immediately put the focus lock back over the current app. */
     fun onFilteringStopped() {
         handler.post {
-            if (Session.isActive(this) && !onBreak && !KeepAliveService.isTunnelActive()) {
+            if (Session.isActive(this) && !onBreak &&
+                Apps.needsSiteFiltering(this) && !KeepAliveService.isTunnelActive()) {
                 showBlocker(force = true)
             }
         }
@@ -278,7 +281,8 @@ class GuardService : AccessibilityService() {
     /** Release the lock only after the DNS tunnel is fully established. */
     fun onFilteringStarted() {
         handler.post {
-            if (Session.isActive(this) && !onBreak && KeepAliveService.isTunnelActive()) {
+            if (Session.isActive(this) && !onBreak &&
+                Apps.needsSiteFiltering(this) && KeepAliveService.isTunnelActive()) {
                 if (isAllowed(lastPkg)) showChip() else showBlocker()
             }
         }

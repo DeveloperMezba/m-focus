@@ -122,6 +122,9 @@ object Apps {
     fun effectiveExtras(c: Context): Set<String> =
         (getExtras(c) - BLOCKED).take(MAX_EXTRAS).toSet()
 
+    /** No DNS VPN is needed when the user has not allowed any extra apps. */
+    fun needsSiteFiltering(c: Context): Boolean = effectiveExtras(c).isNotEmpty()
+
     /** Pre-installed packages. Used to stay away from system screens we don't recognise. */
     fun isSystemPackage(c: Context, pkg: String): Boolean = runCatching {
         val ai = c.packageManager.getApplicationInfo(pkg, 0)
