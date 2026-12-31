@@ -346,9 +346,22 @@ fun Home(
     val notif = remember(refresh) {
         NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName)
     }
-    val slots = remember(refresh, showPicker) { Apps.dockSlots(ctx) }
-    val extras = remember(refresh, showPicker) { Apps.effectiveExtras(ctx).size }
-    val today = remember(refresh) { Session.todayMinutes(ctx) }
+    // Package-manager lookups and history parsing must not run while switching tabs.
+    val homeAppState by produceState(
+        initialValue = emptyList<AppItem?>() to 0,
+        ctx,
+        refresh,
+        showPicker,
+    ) {
+        value = withContext(Dispatchers.IO) {
+            Apps.dockSlots(ctx) to Apps.effectiveExtras(ctx).size
+        }
+    }
+    val slots = homeAppState.first
+    val extras = homeAppState.second
+    val today by produceState(initialValue = 0, ctx, refresh) {
+        value = withContext(Dispatchers.Default) { Session.todayMinutes(ctx) }
+    }
     val stop = remember(refresh, stopSeen) { Diag.unseenStop(ctx) }
     val ready = a11y && notif && battery
     val breakWorks = state.breakOn && Session.hasBreak(state.minutes, state.breakEvery, state.breakLen)
