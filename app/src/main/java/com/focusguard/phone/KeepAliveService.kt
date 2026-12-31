@@ -244,9 +244,10 @@ class KeepAliveService : VpnService() {
             socket.receive(packet)
             if (packet.address != server || packet.port != 53 || packet.length < 12) return null
             val response = packet.data.copyOf(packet.length)
+            if (!DnsWire.matchesResponse(query, response)) return null
             if (DnsWire.isTruncated(response)) forwardDnsOverTcp(query, server) ?: response else response
         } catch (_: IOException) {
-            null
+            forwardDnsOverTcp(query, server)
         }
     }
 
@@ -321,6 +322,7 @@ class KeepAliveService : VpnService() {
         stopTunnel()
         if (Session.endAt(this) > 0) Session.complete(this)
         handler.removeCallbacksAndMessages(null)
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         super.onDestroy()
     }
 }

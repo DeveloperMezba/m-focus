@@ -83,6 +83,16 @@ object DnsWire {
     fun isTruncated(response: ByteArray): Boolean =
         response.size >= 4 && (readU16(response, 2) and 0x0200) != 0
 
+    fun matchesResponse(query: ByteArray, response: ByteArray): Boolean {
+        if (query.size < 4 || response.size < 12) return false
+        val queryId = readU16(query, 0)
+        val responseId = readU16(response, 0)
+        val queryOpcode = readU16(query, 2) and 0x7800
+        val flags = readU16(response, 2)
+        return queryId == responseId && (flags and 0x8000) != 0 &&
+            (flags and 0x7800) == queryOpcode
+    }
+
     private fun readU16(data: ByteArray, offset: Int): Int =
         ((data[offset].toInt() and 0xff) shl 8) or (data[offset + 1].toInt() and 0xff)
 
