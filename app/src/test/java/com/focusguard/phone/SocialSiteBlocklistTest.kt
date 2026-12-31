@@ -21,6 +21,10 @@ class SocialSiteBlocklistTest {
         assertNull(SocialSiteBlocklist.matchingDomain("facebook.com.example.org"))
         assertNull(SocialSiteBlocklist.matchingDomain("youtube.com"))
         assertNull(SocialSiteBlocklist.matchingDomain("www.youtube.com"))
+        assertNull(SocialSiteBlocklist.matchingDomain("youtu.be"))
+        assertNull(SocialSiteBlocklist.matchingDomain("r1.googlevideo.com"))
+        assertNull(SocialSiteBlocklist.matchingDomain("youtubei.googleapis.com"))
+        assertNull(SocialSiteBlocklist.matchingDomain("i.ytimg.com"))
     }
 
     @Test
