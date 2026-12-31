@@ -239,13 +239,29 @@ class KeepAliveService : VpnService() {
         val server = upstreamDns ?: return null
         return try {
             socket.send(DatagramPacket(query, query.size, server, 53))
-            val data = ByteArray(4096)
-            val packet = DatagramPacket(data, data.size)
-            socket.receive(packet)
-            if (packet.address != server || packet.port != 53 || packet.length < 12) return null
-            val response = packet.data.copyOf(packet.length)
-            if (!DnsWire.matchesResponse(query, response)) return null
-            if (DnsWire.isTruncated(response)) forwardDnsOverTcp(query, server) ?: response else response
+            // A slow response from the previous lookup can arrive after a socket timeout.
+            // Ignore mismatched transaction IDs and keep waiting for this query's response
+            // instead of failing the current app's DNS lookup immediately.
+            val deadline = android.os.SystemClock.elapsedRealtime() + 2500L
+            while (true) {
+                val remaining = (deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1L)
+                socket.soTimeout = remaining.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                val data = ByteArray(4096)
+                val packet = DatagramPacket(data, data.size)
+                try {
+                    socket.receive(packet)
+                } catch (_: java.net.SocketTimeoutException) {
+                    break
+                }
+                if (packet.address != server || packet.port != 53 || packet.length < 12) continue
+                val response = packet.data.copyOf(packet.length)
+                if (!DnsWire.matchesResponse(query, response)) continue
+                if (DnsWire.isTruncated(response)) {
+                    return forwardDnsOverTcp(query, server) ?: response
+                }
+                return response
+            }
+            forwardDnsOverTcp(query, server)
         } catch (_: IOException) {
             forwardDnsOverTcp(query, server)
         }
@@ -266,6 +282,7 @@ class KeepAliveService : VpnService() {
             if (responseLength < 12) return null
             val response = ByteArray(responseLength)
             input.readFully(response)
+            if (!DnsWire.matchesResponse(query, response)) return null
             response
         } catch (_: IOException) {
             null
