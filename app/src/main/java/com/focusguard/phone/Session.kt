@@ -28,10 +28,29 @@ object SessionClock {
         val elapsedBeforeReboot = (durationMs - remainingMs.coerceIn(0L, durationMs)).coerceAtLeast(0L)
         return nowElapsed - elapsedBeforeReboot
     }
+
+    /** A strike day is earned only after meeting the user's full daily focus goal. */
+    fun consecutiveGoalDays(
+        focusByDay: Map<LocalDate, Int>,
+        today: LocalDate,
+        dailyGoalMinutes: Int,
+    ): Int {
+        val goal = dailyGoalMinutes.coerceIn(1, 480)
+        var date = if ((focusByDay[today] ?: 0) >= goal) today else today.minusDays(1)
+        var streak = 0
+        while ((focusByDay[date] ?: 0) >= goal) {
+            streak++
+            date = date.minusDays(1)
+        }
+        return streak
+    }
+
+    /** Background DNS block responses are not proof of a deliberate app/site attempt. */
+    fun isReportableAttemptKey(key: String): Boolean =
+        !key.startsWith("website:", ignoreCase = true)
 }
 
 object Session {
-    private const val MIN_STREAK_DAY = 10
     private const val MIN_FOCUS_AFTER_BREAK = 5
     private const val MAX_SESSION_MINUTES = 480
     private const val WALL_CLOCK_SHIFT_THRESHOLD_MS = 60_000L
@@ -156,6 +175,7 @@ object Session {
 
     // ---------- distraction attempts ----------
     fun logAttempt(c: Context, pkg: String) {
+        if (!SessionClock.isReportableAttemptKey(pkg)) return
         val o = try { JSONObject(p(c).getString("attempts", "{}") ?: "{}") } catch (x: Exception) { JSONObject() }
         o.put(pkg, o.optInt(pkg, 0) + 1)
         p(c).edit().putString("attempts", o.toString()).apply()
@@ -214,7 +234,7 @@ object Session {
             // attempt counters as trustworthy data.
             if (o.optInt("av", 0) != 2) continue
             val a = o.optJSONObject("a") ?: continue
-            for (key in a.keys()) attempts[key] = (attempts[key] ?: 0) + a.optInt(key)
+            for (key in a.keys()) if (SessionClock.isReportableAttemptKey(key)) attempts[key] = (attempts[key] ?: 0) + a.optInt(key)
         }
         val sorted = attempts.entries.sortedByDescending { it.value }.map { it.key to it.value }
         return PeriodReport(
@@ -244,12 +264,14 @@ object Session {
             if (sessionId.isNotEmpty() && !countedAttempts.add(sessionId)) continue
             if (o.optInt("av", 0) != 2) continue
             val a = o.optJSONObject("a") ?: continue
-            for (k in a.keys()) attempts[k] = (attempts[k] ?: 0) + a.optInt(k)
+            for (k in a.keys()) if (SessionClock.isReportableAttemptKey(k)) attempts[k] = (attempts[k] ?: 0) + a.optInt(k)
         }
         val days = (6 downTo 0).map { n -> today.minusDays(n.toLong()).let { DayStat(it, byDay[it] ?: 0) } }
-        var streak = 0
-        var d = if ((byDay[today] ?: 0) >= MIN_STREAK_DAY) today else today.minusDays(1)
-        while ((byDay[d] ?: 0) >= MIN_STREAK_DAY) { streak++; d = d.minusDays(1) }
+        val streak = SessionClock.consecutiveGoalDays(
+            focusByDay = byDay,
+            today = today,
+            dailyGoalMinutes = AppSettings.dailyGoal(c),
+        )
         val sorted = attempts.entries.sortedByDescending { it.value }.map { it.key to it.value }
         return Report(days, days.sumOf { it.focusMin }, sessions, streak, byDay[today] ?: 0, sorted, sorted.sumOf { it.second })
     }
