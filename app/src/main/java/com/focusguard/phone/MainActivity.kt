@@ -15,6 +15,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -107,7 +114,7 @@ class MainActivity : ComponentActivity() {
             FocusTheme(theme) {
                 Surface(Modifier.fillMaxSize(), color = Color.Transparent, contentColor = Color.White) {
                     Box(Modifier.fillMaxSize()) {
-                        val botanicalPage = theme == FROSTED_GREEN_INDEX && (showAbout || showSettings || tab == 1)
+                        val botanicalPage = theme == FROSTED_GREEN_INDEX
                         if (botanicalPage) {
                             FrostedBackdrop(Modifier.fillMaxSize())
                         } else {
@@ -128,35 +135,52 @@ class MainActivity : ComponentActivity() {
                         } else {
                             Column(Modifier.fillMaxSize().statusBarsPadding()) {
                                 Box(Modifier.weight(1f)) {
-                                    if (tab == 0) {
-                                        Home(
-                                            home,
-                                            refresh,
-                                            { Feedback.selection(this@MainActivity); showSettings = true },
-                                            onRequestStart = { startSession ->
-                                                if (!Apps.needsSiteFiltering(this@MainActivity)) {
-                                                    startSession()
-                                                } else {
-                                                    val consentIntent = VpnService.prepare(this@MainActivity)
-                                                    if (consentIntent == null) {
+                                    AnimatedContent(
+                                        targetState = tab,
+                                        modifier = Modifier.fillMaxSize(),
+                                        transitionSpec = {
+                                            val direction = if (targetState > initialState) 1 else -1
+                                            (fadeIn(tween(180)) + slideInHorizontally(
+                                                animationSpec = tween(220),
+                                                initialOffsetX = { fullWidth -> fullWidth * direction / 6 },
+                                            )) togetherWith
+                                                (fadeOut(tween(140)) + slideOutHorizontally(
+                                                    animationSpec = tween(180),
+                                                    targetOffsetX = { fullWidth -> -fullWidth * direction / 8 },
+                                                ))
+                                        },
+                                        label = "focus-reports-transition",
+                                    ) { page ->
+                                        if (page == 0) {
+                                            Home(
+                                                home,
+                                                refresh,
+                                                { Feedback.selection(this@MainActivity); showSettings = true },
+                                                onRequestStart = { startSession ->
+                                                    if (!Apps.needsSiteFiltering(this@MainActivity)) {
                                                         startSession()
                                                     } else {
-                                                        pendingFocusStart = startSession
-                                                        vpnPermissionLauncher.launch(consentIntent)
+                                                        val consentIntent = VpnService.prepare(this@MainActivity)
+                                                        if (consentIntent == null) {
+                                                            startSession()
+                                                        } else {
+                                                            pendingFocusStart = startSession
+                                                            vpnPermissionLauncher.launch(consentIntent)
+                                                        }
                                                     }
+                                                },
+                                            ) {
+                                                runCatching {
+                                                    ContextCompat.startForegroundService(this@MainActivity, Intent(this@MainActivity, KeepAliveService::class.java))
                                                 }
-                                            },
-                                        ) {
-                                            runCatching {
-                                                ContextCompat.startForegroundService(this@MainActivity, Intent(this@MainActivity, KeepAliveService::class.java))
+                                                GuardService.instance?.onSessionStarted()
+                                                finishAndRemoveTask()
                                             }
-                                            GuardService.instance?.onSessionStarted()
-                                            finishAndRemoveTask()
-                                        }
-                                    } else {
-                                        ReportScreen(refresh) {
-                                            Feedback.selection(this@MainActivity)
-                                            showSettings = true
+                                        } else {
+                                            ReportScreen(refresh) {
+                                                Feedback.selection(this@MainActivity)
+                                                showSettings = true
+                                            }
                                         }
                                     }
                                 }
