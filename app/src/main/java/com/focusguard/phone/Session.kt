@@ -1,162 +1,146 @@
 package com.focusguard.phone
 
 import android.content.Context
+import android.os.SystemClock
+import android.provider.Settings
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.math.abs
 
-/** Where the session is right now. untilChangeMs = time to the next break (focus) or to its end (break); -1 = none. */
 data class PhaseInfo(val onBreak: Boolean, val untilChangeMs: Long)
-
 data class DayStat(val date: LocalDate, val focusMin: Int)
+data class PeriodReport(val days: List<DayStat>, val totalFocus: Int, val sessions: Int, val attempts: List<Pair<String, Int>>, val attemptsTotal: Int)
+data class Report(val days: List<DayStat>, val weekFocus: Int, val weekSessions: Int, val streak: Int, val todayFocus: Int, val attempts: List<Pair<String, Int>>, val attemptsTotal: Int)
 
-data class PeriodReport(
-    val days: List<DayStat>,
-    val totalFocus: Int,
-    val sessions: Int,
-    val attempts: List<Pair<String, Int>>,
-    val attemptsTotal: Int,
-)
+object SessionClock {
+    fun remainingOnSameBoot(endElapsed: Long, nowElapsed: Long, durationMs: Long): Long {
+        if (durationMs <= 0L || endElapsed <= nowElapsed) return 0L
+        return (endElapsed - nowElapsed).coerceAtMost(durationMs)
+    }
+    fun remainingAfterReboot(endWall: Long, nowWall: Long, durationMs: Long): Long {
+        if (durationMs <= 0L || endWall <= nowWall) return 0L
+        return (endWall - nowWall).coerceAtMost(durationMs)
+    }
+    fun restoredStartElapsed(nowElapsed: Long, durationMs: Long, remainingMs: Long): Long {
+        val elapsedBeforeReboot = (durationMs - remainingMs.coerceIn(0L, durationMs)).coerceAtLeast(0L)
+        return nowElapsed - elapsedBeforeReboot
+    }
+}
 
-data class Report(
-    val days: List<DayStat>,          // last 7 days, oldest first
-    val weekFocus: Int,
-    val weekSessions: Int,
-    val streak: Int,
-    val todayFocus: Int,
-    val attempts: List<Pair<String, Int>>,   // package -> tries this week, most first
-    val attemptsTotal: Int,
-)
-
-/** Session state lives in SharedPreferences so it survives app kills and reboots. */
 object Session {
-    private const val MIN_STREAK_DAY = 10      // minutes of focus for a day to count in the streak
-    private const val MIN_FOCUS_AFTER_BREAK = 5 // no break in the last minutes of a session
-
+    private const val MIN_STREAK_DAY = 10
+    private const val MIN_FOCUS_AFTER_BREAK = 5
+    private const val MAX_SESSION_MINUTES = 480
+    private const val WALL_CLOCK_SHIFT_THRESHOLD_MS = 60_000L
+    private data class Timebase(val startElapsed: Long, val endElapsed: Long, val remainingMs: Long)
     private fun p(c: Context) = c.getSharedPreferences("fg", Context.MODE_PRIVATE)
+    private fun currentBootCount(c: Context): Int =
+        runCatching { Settings.Global.getInt(c.contentResolver, Settings.Global.BOOT_COUNT, -1) }.getOrDefault(-1)
 
-    // ---------- current session ----------
-    fun endAt(c: Context): Long = p(c).getLong("end", 0L)
-    fun startAt(c: Context): Long = p(c).getLong("start", 0L)
-    fun totalMin(c: Context): Int = p(c).getInt("minutes", 0)
-    fun breakEvery(c: Context): Int = p(c).getInt("break_every", 0)
-    fun breakLen(c: Context): Int = p(c).getInt("break_len", 0)
-    fun isActive(c: Context): Boolean = endAt(c) > System.currentTimeMillis()
-    fun remainingMs(c: Context): Long = (endAt(c) - System.currentTimeMillis()).coerceAtLeast(0)
-
-    /** breakEvery <= 0 means no breaks. */
-    fun start(c: Context, requested: Int, breakEvery: Int, breakLen: Int) {
-        val minutes = requested.coerceIn(1, 480)
-        val now = System.currentTimeMillis()
-        p(c).edit()
-            .putLong("start", now)
-            .putLong("end", now + minutes * 60_000L)
-            .putInt("minutes", minutes)
-            .putInt("break_every", if (hasBreak(minutes, breakEvery, breakLen)) breakEvery else 0)
-            .putInt("break_len", breakLen)
-            .putString("attempts", "{}")
-            .apply()
+    private fun clearCurrentSession(c: Context) {
+        p(c).edit().putLong("end",0L).putLong("start",0L).putInt("minutes",0)
+            .putInt("break_every",0).putInt("break_len",0).putLong("start_elapsed",0L)
+            .putLong("end_elapsed",0L).putInt("boot_count",-1).putLong("wall_anchor",0L)
+            .putLong("elapsed_anchor",0L).commit()
     }
 
-    fun hasBreak(total: Int, every: Int, len: Int): Boolean =
-        every > 0 && len > 0 && every + len + MIN_FOCUS_AFTER_BREAK <= total
-
-    /** Focus minutes of a session = total minus the breaks that really happen. */
-    fun focusMinutes(total: Int, every: Int, len: Int): Int {
-        if (!hasBreak(total, every, len)) return total
-        var breaks = 0
-        var k = 0
-        while ((k + 1) * (every + len) + MIN_FOCUS_AFTER_BREAK <= total) {
-            breaks += len
-            k++
+    @Synchronized private fun timebase(c: Context): Timebase? {
+        val prefs=p(c); val total=prefs.getInt("minutes",0); val startWall=prefs.getLong("start",0L)
+        if(total !in 1..MAX_SESSION_MINUTES || startWall<=0L) {
+            if(prefs.getLong("end",0L)!=0L || total!=0 || startWall!=0L) clearCurrentSession(c)
+            return null
         }
-        return total - breaks
-    }
-
-    fun phase(c: Context): PhaseInfo {
-        val e = breakEvery(c)
-        val b = breakLen(c)
-        val start = startAt(c)
-        val total = totalMin(c)
-        if (e <= 0 || b <= 0 || start == 0L) return PhaseInfo(false, -1)
-        val now = System.currentTimeMillis()
-        val cycle = (e + b) * 60_000L
-        val k = ((now - start) / cycle).coerceAtLeast(0)
-        val breakStart = start + k * cycle + e * 60_000L
-        val breakEnd = breakStart + b * 60_000L
-        val valid = (breakEnd - start) + MIN_FOCUS_AFTER_BREAK * 60_000L <= total * 60_000L
-        if (valid && now >= breakStart && now < breakEnd) return PhaseInfo(true, breakEnd - now)
-        if (valid && now < breakStart) return PhaseInfo(false, breakStart - now)
-        // No break left in this session: only say when the next one would be if it still fits.
-        val nStart = start + (k + 1) * cycle + e * 60_000L
-        val nEnd = nStart + b * 60_000L
-        val nValid = (nEnd - start) + MIN_FOCUS_AFTER_BREAK * 60_000L <= total * 60_000L
-        return PhaseInfo(false, if (nValid) nStart - now else -1)
-    }
-
-    /**
-     * Call when the timer has run out. Returns true only the first time it really completes, so
-     * the report never gets the same session twice (service, notification and app all call it).
-     */
-    @Synchronized
-    fun complete(c: Context): Boolean = try {
-        completeInner(c)
-    } catch (x: Exception) {
-        Diag.logCrash(c, x)
-        // a broken record must never loop or crash the app: drop the session
-        runCatching { p(c).edit().putLong("end", 0L).putLong("start", 0L).commit() }
-        false
-    }
-
-    private fun completeInner(c: Context): Boolean {
-        val e = endAt(c)
-        if (e == 0L || e > System.currentTimeMillis()) return false
-        val stored = p(c)
-        val total = totalMin(c)
-        val focus = focusMinutes(total, breakEvery(c), breakLen(c))
-        val start = startAt(c)
-        val day = if (start > 0) Instant.ofEpochMilli(start).atZone(ZoneId.systemDefault()).toLocalDate()
-        else LocalDate.now()
-        val attempts = runCatching { JSONObject(stored.getString("attempts", "{}") ?: "{}") }.getOrDefault(JSONObject())
-        // A session that runs past midnight is split between both days, so the report and the
-        // streak don't give the whole night to yesterday.
-        val startZ = if (start > 0) start else System.currentTimeMillis()
-        val startLocal = Instant.ofEpochMilli(startZ).atZone(ZoneId.systemDefault())
-        val endLocal = Instant.ofEpochMilli(startZ + focus * 60_000L).atZone(ZoneId.systemDefault())
-        val endDay = endLocal.toLocalDate()
-        val records = if (endDay == day) {
-            listOf(day to focus)
-        } else {
-            val minutesBeforeMidnight = java.time.Duration.between(
-                startLocal, endDay.atStartOfDay(startLocal.zone)
-            ).toMinutes().coerceIn(0, focus.toLong()).toInt()
-            listOf(day to minutesBeforeMidnight, endDay to (focus - minutesBeforeMidnight))
-                .filter { it.second > 0 }
+        val duration=total*60_000L; val nowElapsed=SystemClock.elapsedRealtime(); val nowWall=System.currentTimeMillis()
+        val currentBoot=currentBootCount(c); val savedBoot=prefs.getInt("boot_count",-1)
+        val savedStart=prefs.getLong("start_elapsed",0L); val savedEnd=prefs.getLong("end_elapsed",0L)
+        val elapsedValid=savedEnd>savedStart && savedEnd-savedStart<=duration+5_000L
+        val sameBoot=elapsedValid && (if(currentBoot>=0 && savedBoot>=0) currentBoot==savedBoot else nowElapsed>=savedStart)
+        if(!sameBoot) {
+            val storedEnd=prefs.getLong("end",0L)
+            if(storedEnd<=0L) { clearCurrentSession(c); return null }
+            val remaining=SessionClock.remainingAfterReboot(storedEnd,nowWall,duration)
+            val restoredStart=SessionClock.restoredStartElapsed(nowElapsed,duration,remaining)
+            val restoredEnd=nowElapsed+remaining
+            prefs.edit().putLong("start_elapsed",restoredStart).putLong("end_elapsed",restoredEnd)
+                .putInt("boot_count",currentBoot).putLong("end",nowWall+remaining)
+                .putLong("wall_anchor",nowWall).putLong("elapsed_anchor",nowElapsed).commit()
+            return Timebase(restoredStart,restoredEnd,remaining)
         }
-        val arr = historyArr(c)
-        // Keep one stable ID on every day-row created by this single session. Reports can
-        // then count it once even when its focus time crosses midnight.
-        val sessionId = startZ.toString()
-        records.forEach { (d, f) ->
-            arr.put(
-                JSONObject().put("d", d.toString()).put("f", f)
-                    .put("t", total).put("sid", sessionId).put("a", attempts)
-            )
+        val remaining=SessionClock.remainingOnSameBoot(savedEnd,nowElapsed,duration)
+        val wallAnchor=prefs.getLong("wall_anchor",startWall); val elapsedAnchor=prefs.getLong("elapsed_anchor",savedStart)
+        val expectedWall=wallAnchor+(nowElapsed-elapsedAnchor)
+        if(abs(nowWall-expectedWall)>WALL_CLOCK_SHIFT_THRESHOLD_MS) {
+            prefs.edit().putLong("end",nowWall+remaining).putLong("wall_anchor",nowWall)
+                .putLong("elapsed_anchor",nowElapsed).commit()
         }
-        val trimmed = JSONArray()
-        for (i in maxOf(0, arr.length() - 400) until arr.length()) trimmed.put(arr.get(i))
-        // Clear the session in the same commit, so a second caller can't record it again.
-        stored.edit()
-            .putString("history", trimmed.toString())
-            .putString("attempts", "{}")
-            .putLong("end", 0L)
-            .putLong("start", 0L)
-            .putInt("minutes", 0)
-            .putInt("break_every", 0)
-            .putInt("break_len", 0)
-            .commit()
+        return Timebase(savedStart,savedEnd,remaining)
+    }
+
+    fun endAt(c:Context):Long { timebase(c); return p(c).getLong("end",0L) }
+    fun startAt(c:Context):Long=p(c).getLong("start",0L)
+    fun totalMin(c:Context):Int=p(c).getInt("minutes",0)
+    fun breakEvery(c:Context):Int=p(c).getInt("break_every",0)
+    fun breakLen(c:Context):Int=p(c).getInt("break_len",0)
+    fun isActive(c:Context):Boolean=remainingMs(c)>0L
+    fun remainingMs(c:Context):Long=timebase(c)?.remainingMs ?: 0L
+    fun syncWallDeadline(c:Context) {
+        val state=timebase(c) ?: return; val wall=System.currentTimeMillis(); val elapsed=SystemClock.elapsedRealtime()
+        p(c).edit().putLong("end",wall+state.remainingMs).putLong("wall_anchor",wall).putLong("elapsed_anchor",elapsed).commit()
+    }
+    fun start(c:Context,requested:Int,breakEvery:Int,breakLen:Int) {
+        val minutes=requested.coerceIn(1,MAX_SESSION_MINUTES); val wall=System.currentTimeMillis()
+        val elapsed=SystemClock.elapsedRealtime().coerceAtLeast(1L); val duration=minutes*60_000L
+        p(c).edit().putLong("start",wall).putLong("end",wall+duration).putInt("minutes",minutes)
+            .putInt("break_every",if(hasBreak(minutes,breakEvery,breakLen)) breakEvery else 0)
+            .putInt("break_len",breakLen).putString("attempts","{}")
+            .putLong("start_elapsed",elapsed).putLong("end_elapsed",elapsed+duration)
+            .putInt("boot_count",currentBootCount(c)).putLong("wall_anchor",wall).putLong("elapsed_anchor",elapsed).commit()
+    }
+    fun hasBreak(total:Int,every:Int,len:Int):Boolean=every>0 && len>0 && every+len+MIN_FOCUS_AFTER_BREAK<=total
+    fun focusMinutes(total:Int,every:Int,len:Int):Int {
+        if(!hasBreak(total,every,len)) return total
+        var breaks=0; var k=0
+        while((k+1)*(every+len)+MIN_FOCUS_AFTER_BREAK<=total) { breaks+=len; k++ }
+        return total-breaks
+    }
+    fun phase(c:Context):PhaseInfo {
+        val e=breakEvery(c); val b=breakLen(c); val state=timebase(c) ?: return PhaseInfo(false,-1)
+        val total=totalMin(c); if(e<=0 || b<=0) return PhaseInfo(false,-1)
+        val elapsed=(SystemClock.elapsedRealtime()-state.startElapsed).coerceAtLeast(0L)
+        val cycle=(e+b)*60_000L; val k=elapsed/cycle
+        val breakStart=k*cycle+e*60_000L; val breakEnd=breakStart+b*60_000L
+        val valid=breakEnd+MIN_FOCUS_AFTER_BREAK*60_000L<=total*60_000L
+        if(valid && elapsed>=breakStart && elapsed<breakEnd) return PhaseInfo(true,breakEnd-elapsed)
+        if(valid && elapsed<breakStart) return PhaseInfo(false,breakStart-elapsed)
+        val nextStart=(k+1)*cycle+e*60_000L; val nextEnd=nextStart+b*60_000L
+        val nextValid=nextEnd+MIN_FOCUS_AFTER_BREAK*60_000L<=total*60_000L
+        return PhaseInfo(false,if(nextValid) nextStart-elapsed else -1L)
+    }
+    @Synchronized fun complete(c:Context):Boolean=try { completeInner(c) } catch(x:Exception) {
+        Diag.logCrash(c,x); runCatching { clearCurrentSession(c) }; false
+    }
+    private fun completeInner(c:Context):Boolean {
+        if(remainingMs(c)>0L) return false
+        val stored=p(c); val total=totalMin(c); val focus=focusMinutes(total,breakEvery(c),breakLen(c)); val start=startAt(c)
+        if(total !in 1..MAX_SESSION_MINUTES || start<=0L) return false
+        val day=Instant.ofEpochMilli(start).atZone(ZoneId.systemDefault()).toLocalDate()
+        val attempts=runCatching { JSONObject(stored.getString("attempts","{}") ?: "{}") }.getOrDefault(JSONObject())
+        val startLocal=Instant.ofEpochMilli(start).atZone(ZoneId.systemDefault())
+        val endLocal=Instant.ofEpochMilli(start+focus*60_000L).atZone(ZoneId.systemDefault()); val endDay=endLocal.toLocalDate()
+        val records=if(endDay==day) listOf(day to focus) else {
+            val before=java.time.Duration.between(startLocal,endDay.atStartOfDay(startLocal.zone)).toMinutes().coerceIn(0,focus.toLong()).toInt()
+            listOf(day to before,endDay to (focus-before)).filter { it.second>0 }
+        }
+        val arr=historyArr(c); val sid=start.toString()
+        records.forEach { (d,f)->arr.put(JSONObject().put("d",d.toString()).put("f",f).put("t",total).put("sid",sid).put("a",attempts)) }
+        val trimmed=JSONArray(); for(i in maxOf(0,arr.length()-400) until arr.length()) trimmed.put(arr.get(i))
+        stored.edit().putString("history",trimmed.toString()).putString("attempts","{}")
+            .putLong("end",0L).putLong("start",0L).putInt("minutes",0).putInt("break_every",0).putInt("break_len",0)
+            .putLong("start_elapsed",0L).putLong("end_elapsed",0L).putInt("boot_count",-1)
+            .putLong("wall_anchor",0L).putLong("elapsed_anchor",0L).commit()
         return true
     }
 
