@@ -27,7 +27,7 @@ permissions:
 
 concurrency:
   group: android-debug-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   debug:
@@ -47,6 +47,26 @@ jobs:
 
       # The repository has gradle-wrapper.properties but is missing the
       # gradlew launchers and gradle-wrapper.jar, so install Gradle 8.11.1 directly.
+      - name: Install Android 17 SDK Platform
+        shell: bash
+        run: |
+          set -eu
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -z "$SDK_ROOT" ]]; then
+            echo "ANDROID_HOME / ANDROID_SDK_ROOT is not configured." >&2
+            exit 1
+          fi
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$SDKMANAGER" ]]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager -print -quit)"
+          fi
+          if [[ ! -x "$SDKMANAGER" ]]; then
+            echo "Android SDK command-line tools (sdkmanager) were not found." >&2
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          "$SDKMANAGER" --install "platforms;android-37.0"
+
       - name: Set up Gradle 8.7
         uses: gradle/actions/setup-gradle@v6
         with:
