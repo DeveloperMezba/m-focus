@@ -654,61 +654,166 @@ fun Dial(minutes: Int, onChange: (Int) -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
+private data class PickerApp(val pkg: String, val label: String, val icon: android.graphics.Bitmap?)
+
 @Composable
 fun AppPicker(onClose: () -> Unit) {
     val ctx = LocalContext.current
-    val apps by produceState<List<Pair<String, String>>>(initialValue = emptyList(), ctx) {
+    val apps by produceState<List<PickerApp>>(initialValue = emptyList(), ctx) {
         value = withContext(Dispatchers.IO) {
             val pm = ctx.packageManager
-            val launchable = linkedMapOf<String, String>()
+            val launchable = linkedMapOf<String, PickerApp>()
             pm.queryIntentActivities(
                 Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
             ).forEach { resolved ->
                 val pkg = resolved.activityInfo.packageName
-                launchable.putIfAbsent(pkg, resolved.loadLabel(pm).toString())
+                if (pkg == ctx.packageName || pkg in Apps.BLOCKED || launchable.containsKey(pkg)) return@forEach
+                val label = runCatching { resolved.loadLabel(pm).toString() }.getOrDefault(pkg)
+                val icon = runCatching {
+                    resolved.loadIcon(pm).toBitmap(80, 80, android.graphics.Bitmap.Config.ARGB_8888)
+                }.getOrNull()
+                launchable[pkg] = PickerApp(pkg, label, icon)
             }
             Apps.EXTRA_APP_PACKAGE_HINTS.forEach { pkg ->
-                val intent = pm.getLaunchIntentForPackage(pkg) ?: return@forEach
-                val appInfo = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull()
-                    ?: return@forEach
-                launchable.putIfAbsent(pkg, pm.getApplicationLabel(appInfo).toString())
+                if (pkg == ctx.packageName || pkg in Apps.BLOCKED || launchable.containsKey(pkg)) return@forEach
+                val appInfo = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull() ?: return@forEach
+                val label = runCatching { pm.getApplicationLabel(appInfo).toString() }.getOrDefault(pkg)
+                val icon = runCatching {
+                    pm.getApplicationIcon(pkg).toBitmap(80, 80, android.graphics.Bitmap.Config.ARGB_8888)
+                }.getOrNull()
+                launchable[pkg] = PickerApp(pkg, label, icon)
             }
-            launchable.entries
-                .filter { (pkg, _) -> pkg != ctx.packageName && pkg !in Apps.BLOCKED }
-                .map { it.key to it.value }
-                .sortedBy { it.second.lowercase(Locale.ROOT) }
+            launchable.values.sortedBy { it.label.lowercase(Locale.ROOT) }
         }
     }
     var sel by remember { mutableStateOf(Apps.effectiveExtras(ctx)) }
-    AlertDialog(
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(apps, query) {
+        if (query.isBlank()) apps else apps.filter {
+            it.label.contains(query, ignoreCase = true) || it.pkg.contains(query, ignoreCase = true)
+        }
+    }
+    val theme = AppSettings.theme(ctx)
+
+    Dialog(
         onDismissRequest = onClose,
-        title = { Text("Choose apps (${sel.size}/${Apps.MAX_EXTRAS})") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            if (theme == FROSTED_GREEN_INDEX) {
+                FrostedBackdrop(Modifier.fillMaxSize())
+            } else {
+                Box(Modifier.fillMaxSize().background(gradientFor(theme)))
+            }
+            Column(
+                Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onClose) { Text("‹", fontSize = 28.sp) }
+                    Text(
+                        "Allowed Apps",
+                        Modifier.weight(1f),
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                    )
+                    TextButton(onClick = { query = "" }) { Text("⌕", fontSize = 24.sp) }
+                }
                 Text(
-                    "Choose up to ${Apps.MAX_EXTRAS} apps to keep available during a focus session.",
+                    "Select apps you want to allow while Focus Mode is active.",
+                    modifier = Modifier.fillMaxWidth(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
+                    fontSize = 13.sp,
                 )
-                LazyColumn(Modifier.heightIn(max = 340.dp)) {
-                    items(apps, key = { it.first }) { (pkg, label) ->
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clickable { sel = if (pkg in sel) sel - pkg else if (sel.size < Apps.MAX_EXTRAS) sel + pkg else sel }
-                                .padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Checkbox(pkg in sel, null)
-                            Spacer(Modifier.width(12.dp))
-                            Text(label)
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text("Search apps") },
+                    leadingIcon = { Text("⌕", fontSize = 20.sp) },
+                )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Selected", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "${sel.size} / ${Apps.MAX_EXTRAS}",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+
+                if (apps.isEmpty()) {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                } else if (filtered.isEmpty()) {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Text("No matching apps found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                } else {
+                    LazyColumn(
+                        Modifier.weight(1f).fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        items(filtered, key = { it.pkg }) { app ->
+                            GlassCard {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    val bitmap = remember(app.pkg) { app.icon?.asImageBitmap() }
+                                    if (bitmap != null) {
+                                        Image(
+                                            bitmap = bitmap,
+                                            contentDescription = app.label,
+                                            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(11.dp)),
+                                        )
+                                    } else {
+                                        Box(
+                                            Modifier.size(42.dp).clip(RoundedCornerShape(11.dp))
+                                                .background(Color(0x33FFFFFF)),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(app.label.take(1).uppercase(), fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                    Spacer(Modifier.width(13.dp))
+                                    Text(app.label, Modifier.weight(1f), maxLines = 1)
+                                    Switch(
+                                        checked = app.pkg in sel,
+                                        onCheckedChange = { checked ->
+                                            when {
+                                                checked && sel.size >= Apps.MAX_EXTRAS -> Unit
+                                                else -> {
+                                                    Feedback.selection(ctx)
+                                                    sel = if (checked) sel + app.pkg else sel - app.pkg
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
+
+                Button(
+                    onClick = {
+                        Feedback.selection(ctx)
+                        Apps.setExtras(ctx, sel)
+                        onClose()
+                    },
+                    modifier = Modifier.fillMaxWidth().height(54.dp),
+                ) {
+                    Text("✓  Save", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
-        },
-        confirmButton = { TextButton({ Apps.setExtras(ctx, sel); onClose() }) { Text("Save") } },
-        dismissButton = { TextButton(onClose) { Text("Cancel") } },
-    )
+        }
+    }
 }
 
 // ---------------------------------------------------------------- Settings
