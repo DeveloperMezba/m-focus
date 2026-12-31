@@ -13,7 +13,11 @@ object AppSettings {
 
     fun haptic(c: Context): Boolean = p(c).getBoolean("set_haptic", true)
     fun click(c: Context): Boolean = p(c).getBoolean("set_click", true)
-    fun theme(c: Context): Int = p(c).getInt("set_theme", 0).coerceIn(0, Palettes.lastIndex)
+    fun theme(c: Context): Int {
+        val saved = p(c).getInt("set_theme", 0)
+        // Migrate old theme indices: all legacy palettes now resolve to AMOLED Black.
+        return if (saved == 3 || saved == 4) 0 else saved.coerceIn(0, Palettes.lastIndex)
+    }
     fun dailyGoal(c: Context): Int = p(c).getInt("daily_goal_minutes", 120).coerceIn(30, 480)
 
     fun setDailyGoal(c: Context, minutes: Int) =

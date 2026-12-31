@@ -52,6 +52,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -605,35 +607,27 @@ fun Dial(minutes: Int, onChange: (Int) -> Unit, modifier: Modifier = Modifier) {
 @Composable
 fun AppPicker(onClose: () -> Unit) {
     val ctx = LocalContext.current
-    val apps = remember {
-        val pm = ctx.packageManager
-        val launchable = linkedMapOf<String, String>()
-
-        // Discover installed apps with launcher icons.
-        pm.queryIntentActivities(
-            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
-        ).forEach { resolved ->
-            val pkg = resolved.activityInfo.packageName
-            launchable.putIfAbsent(pkg, resolved.loadLabel(pm).toString())
-        }
-
-        // Some OEM / Play-installed apps are not returned consistently by launcher queries.
-        // Explicit package visibility is also declared in AndroidManifest.xml.
-        Apps.EXTRA_APP_PACKAGE_HINTS.forEach { pkg ->
-            val intent = pm.getLaunchIntentForPackage(pkg) ?: return@forEach
-            val appInfo = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull()
-                ?: return@forEach
-            launchable.putIfAbsent(pkg, pm.getApplicationLabel(appInfo).toString())
-        }
-
-        // Browsers and apps with embedded WebViews are selectable; DNS filtering protects them
-        // at the network layer during a focus session.
-        launchable.entries
-            .filter { (pkg, _) ->
-                pkg != ctx.packageName && pkg !in Apps.BLOCKED
+    val apps by produceState<List<Pair<String, String>>>(initialValue = emptyList(), ctx) {
+        value = withContext(Dispatchers.IO) {
+            val pm = ctx.packageManager
+            val launchable = linkedMapOf<String, String>()
+            pm.queryIntentActivities(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
+            ).forEach { resolved ->
+                val pkg = resolved.activityInfo.packageName
+                launchable.putIfAbsent(pkg, resolved.loadLabel(pm).toString())
             }
-            .map { it.key to it.value }
-            .sortedBy { it.second.lowercase() }
+            Apps.EXTRA_APP_PACKAGE_HINTS.forEach { pkg ->
+                val intent = pm.getLaunchIntentForPackage(pkg) ?: return@forEach
+                val appInfo = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull()
+                    ?: return@forEach
+                launchable.putIfAbsent(pkg, pm.getApplicationLabel(appInfo).toString())
+            }
+            launchable.entries
+                .filter { (pkg, _) -> pkg != ctx.packageName && pkg !in Apps.BLOCKED }
+                .map { it.key to it.value }
+                .sortedBy { it.second.lowercase(Locale.ROOT) }
+        }
     }
     var sel by remember { mutableStateOf(Apps.effectiveExtras(ctx)) }
     AlertDialog(
@@ -647,7 +641,7 @@ fun AppPicker(onClose: () -> Unit) {
                     fontSize = 12.sp,
                 )
                 LazyColumn(Modifier.heightIn(max = 340.dp)) {
-                    items(apps) { (pkg, label) ->
+                    items(apps, key = { it.first }) { (pkg, label) ->
                         Row(
                             Modifier.fillMaxWidth()
                                 .clickable { sel = if (pkg in sel) sel - pkg else if (sel.size < Apps.MAX_EXTRAS) sel + pkg else sel }
