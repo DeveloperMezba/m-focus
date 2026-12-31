@@ -274,6 +274,7 @@ class BlockerOverlay(
     private var ring: RingView? = null
     private var callBtn: TextView? = null
     private var dockBox: LinearLayout? = null
+    private var breakInfo: TextView? = null
 
     private fun label(text: String, sp: Float, color: String, light: Boolean = false) = TextView(svc).apply {
         this.text = text
@@ -339,10 +340,35 @@ class BlockerOverlay(
         col.addView(clock)
         col.addView(date)
 
+        val activeBadge = label("🔒  Focus Mode Active", 14f, "#F2FFF7").apply {
+            background = GradientDrawable().apply {
+                cornerRadius = svc.dp(22).toFloat()
+                setColor(Color.parseColor("#3357A77A"))
+                setStroke(svc.dp(1), Color.parseColor("#55FFFFFF"))
+            }
+            setPadding(svc.dp(18), svc.dp(9), svc.dp(18), svc.dp(9))
+        }
+        col.addView(activeBadge, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = svc.dp(14); bottomMargin = svc.dp(12) })
+
         val box = FrameLayout(svc)
         ring = RingView(svc)   // draws a circle as large as the free space allows
         box.addView(ring, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         col.addView(box, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        val nextBreak = label("☕  Next Break", 14f, "#F2FFF7").apply {
+            background = GradientDrawable().apply {
+                cornerRadius = svc.dp(22).toFloat()
+                setColor(Color.parseColor("#3359A77B"))
+                setStroke(svc.dp(1), Color.parseColor("#55FFFFFF"))
+            }
+            setPadding(svc.dp(18), svc.dp(12), svc.dp(18), svc.dp(12))
+        }
+        breakInfo = nextBreak
+        col.addView(nextBreak, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { bottomMargin = svc.dp(12) })
 
         // While a call is ringing or running: the only way back to it from here.
         val btn = label("Return to call", 15f, "#FF3B5C").apply {
@@ -426,6 +452,7 @@ class BlockerOverlay(
         ring = null
         callBtn = null
         dockBox = null
+        breakInfo = null
     }
 
     fun isShowing(): Boolean = root != null
@@ -443,5 +470,9 @@ class BlockerOverlay(
         }
         callBtn?.visibility = if (inCall) View.VISIBLE else View.GONE
         dockBox?.visibility = if (inCall) View.GONE else View.VISIBLE
+        breakInfo?.apply {
+            visibility = if (inCall) View.GONE else View.VISIBLE
+            text = if (breakInMs > 0) "☕  Next Break  ·  in " + formatTime(breakInMs) else "♥  Stay Focused"
+        }
     }
 }
