@@ -48,7 +48,6 @@ class KeepAliveService : VpnService() {
     @Volatile private var underlyingNetwork: Network? = null
     private var callbackRegistered = false
     private val knownDns = ConcurrentHashMap<Network, InetAddress>()
-    private val lastSiteAttempts = ConcurrentHashMap<String, Long>()
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
@@ -208,7 +207,6 @@ class KeepAliveService : VpnService() {
                     Session.isActive(this) &&
                     !Session.phase(this).onBreak
                 ) {
-                    recordWebsiteAttempt(blockedDomain)
                     DnsWire.nxdomain(query.dnsMessage)
                 } else {
                     forwardDns(query.dnsMessage, socket)
@@ -225,14 +223,6 @@ class KeepAliveService : VpnService() {
             tunnelReady = false
             if (Session.isActive(this)) GuardService.instance?.onFilteringStopped()
         }
-    }
-
-    private fun recordWebsiteAttempt(domain: String) {
-        val now = android.os.SystemClock.elapsedRealtime()
-        val last = lastSiteAttempts[domain] ?: 0L
-        if (now - last < 4000L) return
-        lastSiteAttempts[domain] = now
-        Session.logAttempt(this, "website:" + domain)
     }
 
     private fun forwardDns(query: ByteArray, socket: DatagramSocket): ByteArray? {
@@ -307,7 +297,6 @@ class KeepAliveService : VpnService() {
         knownDns.clear()
         upstreamDns = null
         underlyingNetwork = null
-        lastSiteAttempts.clear()
     }
 
     private fun notification(active: Boolean): Notification {
