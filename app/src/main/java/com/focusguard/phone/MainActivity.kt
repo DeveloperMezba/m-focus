@@ -16,6 +16,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -37,6 +38,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -61,6 +63,9 @@ import java.net.URL
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.roundToInt
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 
 /** Choices on the Focus tab; kept outside the screen so switching tabs doesn't reset them. */
 class HomeState(ctx: Context) {
@@ -100,46 +105,66 @@ class MainActivity : ComponentActivity() {
                 if (showAbout) showAbout = false else showSettings = false
             }
             FocusTheme(theme) {
-                Surface(Modifier.fillMaxSize().background(gradientFor(theme)), color = Color.Transparent, contentColor = Color.White) {
-                    if (showAbout) {
-                        AboutScreen(onBack = { showAbout = false })
-                    } else if (showSettings) {
-                        SettingsScreen(theme, { theme = it; AppSettings.setTheme(this, it) }, onAbout = { showAbout = true }) { showSettings = false }
-                    } else {
-                        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                            Box(Modifier.weight(1f)) {
-                                if (tab == 0) {
-                                    Home(
-                                        home,
-                                        refresh,
-                                        { showSettings = true },
-                                        onRequestStart = { startSession ->
-                                            if (!Apps.needsSiteFiltering(this@MainActivity)) {
-                                                startSession()
-                                            } else {
-                                                val consentIntent = VpnService.prepare(this@MainActivity)
-                                                if (consentIntent == null) {
+                Surface(Modifier.fillMaxSize(), color = Color.Transparent, contentColor = Color.White) {
+                    Box(Modifier.fillMaxSize()) {
+                        val botanicalPage = theme == FROSTED_GREEN_INDEX && (showAbout || showSettings || tab == 1)
+                        if (botanicalPage) {
+                            FrostedBackdrop(Modifier.fillMaxSize())
+                        } else {
+                            Box(Modifier.fillMaxSize().background(gradientFor(theme)))
+                        }
+
+                        if (showAbout) {
+                            AboutScreen(onBack = { Feedback.selection(this@MainActivity); showAbout = false })
+                        } else if (showSettings) {
+                            SettingsScreen(
+                                theme,
+                                { theme = it; AppSettings.setTheme(this@MainActivity, it) },
+                                onAbout = { Feedback.selection(this@MainActivity); showAbout = true },
+                            ) {
+                                Feedback.selection(this@MainActivity)
+                                showSettings = false
+                            }
+                        } else {
+                            Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                                Box(Modifier.weight(1f)) {
+                                    if (tab == 0) {
+                                        Home(
+                                            home,
+                                            refresh,
+                                            { Feedback.selection(this@MainActivity); showSettings = true },
+                                            onRequestStart = { startSession ->
+                                                if (!Apps.needsSiteFiltering(this@MainActivity)) {
                                                     startSession()
                                                 } else {
-                                                    pendingFocusStart = startSession
-                                                    vpnPermissionLauncher.launch(consentIntent)
+                                                    val consentIntent = VpnService.prepare(this@MainActivity)
+                                                    if (consentIntent == null) {
+                                                        startSession()
+                                                    } else {
+                                                        pendingFocusStart = startSession
+                                                        vpnPermissionLauncher.launch(consentIntent)
+                                                    }
                                                 }
+                                            },
+                                        ) {
+                                            runCatching {
+                                                ContextCompat.startForegroundService(this@MainActivity, Intent(this@MainActivity, KeepAliveService::class.java))
                                             }
-                                        },
-                                    ) {
-                                        // Start the VPN/keep-alive service before the accessibility
-                                        // guard allows any selected app to come to the foreground.
-                                        runCatching {
-                                            ContextCompat.startForegroundService(this@MainActivity, Intent(this@MainActivity, KeepAliveService::class.java))
+                                            GuardService.instance?.onSessionStarted()
+                                            finishAndRemoveTask()
                                         }
-                                        GuardService.instance?.onSessionStarted()
-                                        finishAndRemoveTask()
+                                    } else {
+                                        ReportScreen(refresh) {
+                                            Feedback.selection(this@MainActivity)
+                                            showSettings = true
+                                        }
                                     }
-                                } else {
-                                    ReportScreen(refresh) { showSettings = true }
+                                }
+                                BottomTabs(tab) {
+                                    Feedback.selection(this@MainActivity)
+                                    tab = it
                                 }
                             }
-                            BottomTabs(tab) { tab = it }
                         }
                     }
                 }
