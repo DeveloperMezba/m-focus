@@ -209,12 +209,37 @@ fun versionName(ctx: Context): String =
 
 @Composable
 fun GlassCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val theme = AppSettings.theme(LocalContext.current)
+    val frosted = theme == FROSTED_GREEN_INDEX
+    val shape = RoundedCornerShape(24.dp)
     Card(
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = glassColorFor(AppSettings.theme(LocalContext.current))),
-        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (frosted) Color(0x99508C70) else glassColorFor(theme),
+        ),
+        shape = shape,
+        border = if (frosted) BorderStroke(1.dp, Color.White.copy(alpha = 0.23f)) else null,
+        elevation = CardDefaults.cardElevation(defaultElevation = if (frosted) 4.dp else 0.dp),
     ) {
-        Column(Modifier.padding(if (LocalConfiguration.current.screenWidthDp >= 600) 12.dp else 18.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+        Box {
+            if (frosted) {
+                Box(
+                    Modifier.matchParentSize().background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            listOf(Color(0x554FE39A), Color(0x22346D50), Color(0x44213F31)),
+                        ),
+                    ),
+                )
+                Box(
+                    Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.28f)),
+                )
+            }
+            Column(
+                Modifier.padding(if (LocalConfiguration.current.screenWidthDp >= 600) 12.dp else 18.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                content = content,
+            )
+        }
     }
 }
 
