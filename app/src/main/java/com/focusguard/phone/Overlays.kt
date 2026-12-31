@@ -107,7 +107,7 @@ private class FrostedLeafBackdropView(ctx: Context) : View(ctx) {
         paint.shader = null
         paint.color = Color.argb(alpha / 2, 93, 228, 154)
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = dp(1).toFloat()
+        paint.strokeWidth = context.dp(1).toFloat()
         canvas.drawLine(x, y, x, tipY, paint)
         paint.style = Paint.Style.FILL
         paint.color = Color.WHITE
