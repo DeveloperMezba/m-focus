@@ -52,6 +52,14 @@ object Apps {
         "com.miui.securitycenter", "com.iqoo.secure", "com.coloros.safecenter", "com.transsion.phonemaster",
     )
 
+    /** Known system surfaces that can uninstall the app or disable its protection. */
+    fun isTamperPackage(pkg: String): Boolean {
+        val name = pkg.lowercase()
+        return pkg in TAMPER_PACKAGES ||
+            listOf("packageinstaller", "permissioncontroller", "securitycenter", "systemmanager")
+                .any { name.contains(it) }
+    }
+
     /** Social media / messengers: no notifications during a session and can never be allowed. */
     val BLOCKED = setOf(
         "com.whatsapp", "com.whatsapp.w4b",

@@ -37,17 +37,20 @@ fun gradientFor(idx: Int): Brush {
 fun glassColorFor(idx: Int): Color = Color(Palettes[idx.coerceIn(0, Palettes.lastIndex)].glass)
 fun accentColorFor(idx: Int): Color = Color(Palettes[idx.coerceIn(0, Palettes.lastIndex)].accent)
 
-private val Scheme = darkColorScheme(
-    primary = Color.White, onPrimary = Color(0xFF06170F),
-    primaryContainer = Color(0x553D936C), onPrimaryContainer = Color.White,
-    secondaryContainer = Color(0x443D936C), onSecondaryContainer = Color.White,
-    background = Color(0xFF000000), onBackground = Color.White,
-    surface = Color(0x553D936C), onSurface = Color.White,
-    surfaceVariant = Color(0x443D936C), onSurfaceVariant = Color(0xB3FFFFFF),
-    outline = Color(0x66B5E8CB),
-    surfaceContainerHigh = Color(0xFF153A29),
-)
-
 @Composable
-fun FocusTheme(content: @Composable () -> Unit) =
-    MaterialTheme(colorScheme = Scheme, content = content)
+fun FocusTheme(themeIndex: Int, content: @Composable () -> Unit) {
+    val palette = Palettes[themeIndex.coerceIn(0, Palettes.lastIndex)]
+    val accent = Color(palette.accent)
+    val glass = Color(palette.glass)
+    val scheme = darkColorScheme(
+        primary = accent, onPrimary = Color(0xFF06170F),
+        primaryContainer = glass, onPrimaryContainer = Color.White,
+        secondaryContainer = glass, onSecondaryContainer = Color.White,
+        background = Color(palette.top), onBackground = Color.White,
+        surface = glass, onSurface = Color.White,
+        surfaceVariant = glass, onSurfaceVariant = Color(0xB3FFFFFF),
+        outline = accent.copy(alpha = 0.45f),
+        surfaceContainerHigh = Color(palette.mid),
+    )
+    MaterialTheme(colorScheme = scheme, content = content)
+}

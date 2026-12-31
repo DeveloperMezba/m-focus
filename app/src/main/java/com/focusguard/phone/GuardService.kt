@@ -383,7 +383,7 @@ class GuardService : AccessibilityService() {
         }
         if (onBreak) {                         // breaks are free time, but not for uninstalling / switching protection off
             val p = e.packageName?.toString()
-            if (p != null && p in Apps.TAMPER_PACKAGES) performGlobalAction(GLOBAL_ACTION_HOME)
+            if (p != null && Apps.isTamperPackage(p)) performGlobalAction(GLOBAL_ACTION_HOME)
             return
         }
         val pkg = e.packageName?.toString() ?: return

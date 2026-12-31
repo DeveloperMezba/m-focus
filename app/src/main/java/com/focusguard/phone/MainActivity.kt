@@ -99,7 +99,7 @@ class MainActivity : ComponentActivity() {
             BackHandler(enabled = showSettings || showAbout) {
                 if (showAbout) showAbout = false else showSettings = false
             }
-            FocusTheme {
+            FocusTheme(theme) {
                 Surface(Modifier.fillMaxSize().background(gradientFor(theme)), color = Color.Transparent, contentColor = Color.White) {
                     if (showAbout) {
                         AboutScreen(onBack = { showAbout = false })

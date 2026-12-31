@@ -41,6 +41,17 @@ class SocialSiteBlocklistTest {
     }
 
     @Test
+    fun validatesDnsResponseTransactionIdAndResponseBit() {
+        val query = dnsQuery("youtube.com")
+        val valid = query.copyOf().also { it[2] = 0x81.toByte(); it[3] = 0x80.toByte() }
+        assertTrue(DnsWire.matchesResponse(query, valid))
+        val stale = valid.copyOf().also { it[1] = (it[1].toInt() + 1).toByte() }
+        assertTrue(!DnsWire.matchesResponse(query, stale))
+        val notAResponse = valid.copyOf().also { it[2] = 0x01 }
+        assertTrue(!DnsWire.matchesResponse(query, notAResponse))
+    }
+
+    @Test
     fun rejectsMalformedDnsQuestions() {
         assertNull(DnsWire.questionName(ByteArray(8)))
         assertNull(DnsWire.questionName(ByteArray(12)))
