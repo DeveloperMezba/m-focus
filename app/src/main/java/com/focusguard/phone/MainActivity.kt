@@ -186,7 +186,7 @@ fun versionName(ctx: Context): String =
 fun GlassCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = glassColorFor(AppSettings.theme(LocalContext.current))),
         shape = RoundedCornerShape(24.dp),
     ) {
         Column(Modifier.padding(if (LocalConfiguration.current.screenWidthDp >= 600) 12.dp else 18.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)

@@ -14,9 +14,12 @@ object AppSettings {
     fun haptic(c: Context): Boolean = p(c).getBoolean("set_haptic", true)
     fun click(c: Context): Boolean = p(c).getBoolean("set_click", true)
     fun theme(c: Context): Int {
-        val saved = p(c).getInt("set_theme", 0)
-        // Migrate old theme indices: all legacy palettes now resolve to AMOLED Black.
-        return if (saved == 3 || saved == 4) 0 else saved.coerceIn(0, Palettes.lastIndex)
+        val prefs = p(c)
+        if (!prefs.getBoolean("theme_v2", false)) {
+            prefs.edit().putInt("set_theme", 0).putBoolean("theme_v2", true).apply()
+            return 0
+        }
+        return prefs.getInt("set_theme", 0).coerceIn(0, Palettes.lastIndex)
     }
     fun dailyGoal(c: Context): Int = p(c).getInt("daily_goal_minutes", 120).coerceIn(30, 480)
 
@@ -25,7 +28,7 @@ object AppSettings {
 
     fun setHaptic(c: Context, v: Boolean) = p(c).edit().putBoolean("set_haptic", v).apply()
     fun setClick(c: Context, v: Boolean) = p(c).edit().putBoolean("set_click", v).apply()
-    fun setTheme(c: Context, v: Int) = p(c).edit().putInt("set_theme", v).apply()
+    fun setTheme(c: Context, v: Int) = p(c).edit().putInt("set_theme", v.coerceIn(0, Palettes.lastIndex)).putBoolean("theme_v2", true).apply()
 }
 
 /** What happens for every minute the dial moves. Haptic on = vibration + a softer click. */
