@@ -135,7 +135,17 @@ object Session {
             listOf(day to before,endDay to (focus-before)).filter { it.second>0 }
         }
         val arr=historyArr(c); val sid=start.toString()
-        records.forEach { (d,f)->arr.put(JSONObject().put("d",d.toString()).put("f",f).put("t",total).put("sid",sid).put("a",attempts)) }
+        records.forEach { (d,f)->
+            arr.put(
+                JSONObject()
+                    .put("d", d.toString())
+                    .put("f", f)
+                    .put("t", total)
+                    .put("sid", sid)
+                    .put("a", attempts)
+                    .put("av", 2),
+            )
+        }
         val trimmed=JSONArray(); for(i in maxOf(0,arr.length()-400) until arr.length()) trimmed.put(arr.get(i))
         stored.edit().putString("history",trimmed.toString()).putString("attempts","{}")
             .putLong("end",0L).putLong("start",0L).putInt("minutes",0).putInt("break_every",0).putInt("break_len",0)
@@ -199,6 +209,10 @@ object Session {
             val sessionId = o.optString("sid")
             if (sessionId.isEmpty() || countedSessions.add(sessionId)) sessions++
             if (sessionId.isNotEmpty() && !countedAttempts.add(sessionId)) continue
+            // Older builds counted arbitrary foreground windows as attempts. Keep the
+            // historical records for focus totals, but do not present their unverified
+            // attempt counters as trustworthy data.
+            if (o.optInt("av", 0) != 2) continue
             val a = o.optJSONObject("a") ?: continue
             for (key in a.keys()) attempts[key] = (attempts[key] ?: 0) + a.optInt(key)
         }
@@ -228,6 +242,7 @@ object Session {
             val sessionId = o.optString("sid")
             if (sessionId.isEmpty() || countedSessions.add(sessionId)) sessions++
             if (sessionId.isNotEmpty() && !countedAttempts.add(sessionId)) continue
+            if (o.optInt("av", 0) != 2) continue
             val a = o.optJSONObject("a") ?: continue
             for (k in a.keys()) attempts[k] = (attempts[k] ?: 0) + a.optInt(k)
         }
