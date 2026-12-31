@@ -1078,9 +1078,19 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
         "Week" -> start.plusDays(6)
         else -> start.plusMonths(1).minusDays(1)
     }
-    val report = remember(refresh, period, selectedDate) {
-        Session.buildPeriodReport(ctx, start, end)
+    // Report history is parsed off the main thread so changing tabs never waits on JSON work.
+    val reportState by produceState<PeriodReport?>(initialValue = null, refresh, period, selectedDate) {
+        value = withContext(Dispatchers.Default) {
+            Session.buildPeriodReport(ctx, start, end)
+        }
     }
+    if (reportState == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(strokeWidth = 2.dp)
+        }
+        return
+    }
+    val report = reportState ?: return
     val dailyGoal = AppSettings.dailyGoal(ctx)
     val dateFormatter = remember { java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.ENGLISH) }
     val periodLabel = when (period) {
