@@ -380,7 +380,7 @@ fun Home(
                 HomeQuickTimePresets(state)
                 HomeSetupCards(ctx, stop, { Diag.markSeen(ctx); stopSeen++ }, a11y, notif, battery)
                 BreakSettingsCard(ctx, state, breakWorks)
-                AllowedAppsCard(extras, slots) { showPicker = true }
+                AllowedAppsCard(extras, slots) { Feedback.selection(ctx); showPicker = true }
                 HomeStartButton(ready) { confirm = true }
             }
         } else {
@@ -399,7 +399,7 @@ fun Home(
                 )
                 HomeQuickTimePresets(state)
                 BreakSettingsCard(ctx, state, breakWorks)
-                AllowedAppsCard(extras, slots) { showPicker = true }
+                AllowedAppsCard(extras, slots) { Feedback.selection(ctx); showPicker = true }
                 HomeStartButton(ready) { confirm = true }
             }
         }
