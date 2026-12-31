@@ -347,12 +347,35 @@ class GuardService : AccessibilityService() {
         return listOf("globalactions", "powermenu", "poweroff", "shutdown", "rebootdialog", "restart").any { c.contains(it) }
     }
 
-    /** Counts "tried to open X" for the report (only real, launchable apps; same app at most every 4 s). */
-    private fun recordAttempt(pkg: String) {
+    /**
+     * Record only a real third-party Activity that actually reached the foreground.
+     * System surfaces, launchers, permission/notification overlays and non-Activity
+     * accessibility windows must never become distraction attempts.
+     */
+    private fun recordAttempt(pkg: String, cls: String) {
+        if (pkg.isBlank() || cls.isBlank() || pkg == packageName) return
+        if (pkg in Apps.ignoredPackages(this) || pkg in Apps.launcherPackages(this)) return
+        if (Apps.isTamperPackage(pkg) || Apps.isSystemPackage(this, pkg)) return
+        if (Apps.isCallUi(this, pkg, cls)) return
+
+        val windowClass = cls.lowercase()
+        val nonLaunchSurfaces = listOf(
+            "notification", "permission", "dialog", "bubble", "popup",
+            "overlay", "floating", "shortcut", "widget", "chooser",
+            "sharesheet", "recents",
+        )
+        if (nonLaunchSurfaces.any { windowClass.contains(it) }) return
+
+        // A package existing on the phone is not enough: this exact window must be
+        // a registered Activity belonging to a launchable, user-installed app.
+        val isRealActivity = runCatching {
+            packageManager.getActivityInfo(ComponentName(pkg, cls), 0)
+        }.isSuccess
+        if (!isRealActivity || packageManager.getLaunchIntentForPackage(pkg) == null) return
+
         val now = SystemClock.uptimeMillis()
-        if (now - (lastAttempt[pkg] ?: 0L) < 4000) return
+        if (now - (lastAttempt[pkg] ?: 0L) < 10_000L) return
         lastAttempt[pkg] = now
-        if (packageManager.getLaunchIntentForPackage(pkg) == null) return
         Session.logAttempt(this, pkg)
     }
 
@@ -441,7 +464,7 @@ class GuardService : AccessibilityService() {
             SystemClock.uptimeMillis() < transitionUntil && (isLauncher || pkg == packageName) -> {}
             // Home, recents, app drawer: always back to the lock screen.
             isLauncher -> { tempAllowed.clear(); showBlocker() }
-            else -> { recordAttempt(pkg); showBlocker() }
+            else -> { recordAttempt(pkg, cls); showBlocker() }
         }
     }
 
