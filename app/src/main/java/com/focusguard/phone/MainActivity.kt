@@ -1120,6 +1120,7 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
         }
 
         if (reportPage == 0) {
+            val strikeColor = MaterialTheme.colorScheme.primary
             GlassCard {
                 Column(
                     Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -1139,7 +1140,7 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
                             )
                             val progress = (data.streak / 7f).coerceIn(0.08f, 1f)
                             drawArc(
-                                MaterialTheme.colorScheme.primary,
+                                strikeColor,
                                 -90f, 360f * progress, false,
                                 Offset(inset, inset), arcSize,
                                 style = Stroke(stroke, cap = StrokeCap.Round),
