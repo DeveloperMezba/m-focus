@@ -46,11 +46,11 @@ jobs:
           java-version: '17'
 
       # The repository has gradle-wrapper.properties but is missing the
-      # gradlew launchers and gradle-wrapper.jar, so install Gradle 8.7 directly.
+      # gradlew launchers and gradle-wrapper.jar, so install Gradle 8.11.1 directly.
       - name: Set up Gradle 8.7
         uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: '8.7'
+          gradle-version: '8.11.1'
 
       # Optional for Debug: use the persistent release key when all secrets exist,
       # so CI Debug APKs remain update-compatible with Release APKs.

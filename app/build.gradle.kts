@@ -74,12 +74,12 @@ if (releaseBuildRequested) {
 
 android {
     namespace = "com.focusguard.phone"
-    compileSdk = 35
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.focusguard.phone"
         minSdk = 27
-        targetSdk = 34
+        targetSdk = 36
 
         // Reports update after v2.9.2 (versionCode 11).
         // Keep versionCode increasing so the in-app updater accepts the APK.
