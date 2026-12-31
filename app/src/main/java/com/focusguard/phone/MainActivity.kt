@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
@@ -1367,8 +1368,14 @@ private fun AttemptedAppsCard(ctx: Context, attempts: List<Pair<String, Int>>, t
             attempts.take(5).forEach { (key, count) ->
                 val label = if (key.startsWith("website:")) key.removePrefix("website:") else appLabel(ctx, key)
                 Row(Modifier.fillMaxWidth()) {
-                    Text(label, Modifier.weight(1f))
-                    Text("$count", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        label,
+                        Modifier.weight(1f),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text("$count", color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 }
             }
         }
@@ -1435,8 +1442,22 @@ private fun MonthWeekBars(days: List<DayStat>) {
 @Composable
 fun StatCard(title: String, value: String, modifier: Modifier = Modifier) {
     GlassCard(modifier) {
-        Text(title, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-        Text(value, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+        Text(
+            title,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 11.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            value,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
