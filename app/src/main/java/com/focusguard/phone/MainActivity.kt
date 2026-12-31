@@ -840,19 +840,58 @@ fun SettingsScreen(themeIdx: Int, onTheme: (Int) -> Unit, onAbout: () -> Unit, o
         GlassCard {
             Text("Appearance", fontWeight = FontWeight.Medium)
             Text("App colors (the focus screen always stays dark)", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-            Palettes.forEachIndexed { i, p ->
+            Palettes.chunked(2).forEach { pair ->
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { onTheme(i) }.padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Box(
-                        Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(
-                            androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(p.top), Color(p.mid), Color(p.bottom)))
-                        ).border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(12.dp))
-                    )
-                    Spacer(Modifier.width(14.dp))
-                    Text(p.name, Modifier.weight(1f))
-                    RadioButton(selected = themeIdx == i, onClick = null)
+                    pair.forEach { p ->
+                        val i = Palettes.indexOf(p)
+                        val selected = themeIdx == i
+                        Column(
+                            Modifier.weight(1f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .border(
+                                    if (selected) 2.dp else 1.dp,
+                                    if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.18f),
+                                    RoundedCornerShape(16.dp),
+                                )
+                                .clickable { Feedback.selection(ctx); onTheme(i) }
+                                .padding(7.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                Modifier.fillMaxWidth().height(58.dp).clip(RoundedCornerShape(11.dp))
+                                    .background(
+                                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                                            listOf(Color(p.top), Color(p.mid), Color(p.bottom)),
+                                        ),
+                                    ),
+                            ) {
+                                if (i == FROSTED_GREEN_INDEX) {
+                                    FrostedBackdrop(Modifier.matchParentSize())
+                                }
+                                if (selected) {
+                                    Text(
+                                        "✓",
+                                        Modifier.align(Alignment.TopEnd).padding(5.dp)
+                                            .clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary)
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                        color = Color(0xFF052015),
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                            Text(
+                                p.name,
+                                fontSize = 11.sp,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
         }
@@ -867,7 +906,13 @@ fun SettingsScreen(themeIdx: Int, onTheme: (Int) -> Unit, onAbout: () -> Unit, o
             Text(fmtHM(dailyGoal), fontSize = 22.sp, fontWeight = FontWeight.Medium)
             Slider(
                 value = dailyGoal.toFloat(),
-                onValueChange = { dailyGoal = (it / 30f).toInt() * 30 },
+                onValueChange = {
+                    val next = ((it / 30f).roundToInt() * 30).coerceIn(30, 480)
+                    if (next != dailyGoal) {
+                        Feedback.selection(ctx)
+                        dailyGoal = next
+                    }
+                },
                 valueRange = 30f..480f,
                 steps = 14,
                 onValueChangeFinished = { AppSettings.setDailyGoal(ctx, dailyGoal) },
