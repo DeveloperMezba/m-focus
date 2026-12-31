@@ -15,9 +15,24 @@ object AppSettings {
     fun click(c: Context): Boolean = p(c).getBoolean("set_click", true)
     fun theme(c: Context): Int {
         val prefs = p(c)
+        // Older releases used palette indices 0-4. Preserve those values exactly.
         if (!prefs.getBoolean("theme_v2", false)) {
-            prefs.edit().putInt("set_theme", 0).putBoolean("theme_v2", true).apply()
-            return 0
+            val legacy = prefs.getInt("set_theme", 0).coerceIn(0, 4)
+            prefs.edit()
+                .putInt("set_theme", legacy)
+                .putBoolean("theme_v2", true)
+                .putBoolean("theme_v3", true)
+                .apply()
+            return legacy
+        }
+
+        // The short-lived two-theme build used 0=AMOLED Black and 1=Frosted Green.
+        // Migrate those choices to the appended indices without overwriting old palettes.
+        if (!prefs.getBoolean("theme_v3", false)) {
+            val current = prefs.getInt("set_theme", 0).coerceIn(0, 1)
+            val migrated = if (current == 0) AMOLED_BLACK_INDEX else FROSTED_GREEN_INDEX
+            prefs.edit().putInt("set_theme", migrated).putBoolean("theme_v3", true).apply()
+            return migrated
         }
         return prefs.getInt("set_theme", 0).coerceIn(0, Palettes.lastIndex)
     }
@@ -34,6 +49,16 @@ object AppSettings {
 /** What happens for every minute the dial moves. Haptic on = vibration + a softer click. */
 object Feedback {
     private var last = 0L
+    private var lastSelection = 0L
+
+    /** Small selection haptic for page changes and discrete controls; obeys the app setting. */
+    fun selection(c: Context) {
+        if (!AppSettings.haptic(c)) return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastSelection < 45L) return
+        lastSelection = now
+        vibrate(c, 10, false)
+    }
 
     /** One step of the dial. */
     fun tick(c: Context) {
