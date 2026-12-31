@@ -70,6 +70,11 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null
           set -o pipefail
           "$SDKMANAGER" --install "platforms;android-37.0"
+          # AGP 8.9.x resolves compileSdk 37 using the legacy android-37 path.
+          # API 37 is packaged by Google under android-37.0, so expose both names.
+          if [[ -d "$SDK_ROOT/platforms/android-37.0" && ! -e "$SDK_ROOT/platforms/android-37" ]]; then
+            ln -s android-37.0 "$SDK_ROOT/platforms/android-37"
+          fi
 
       - name: Set up Gradle 8.7
         uses: gradle/actions/setup-gradle@v6
