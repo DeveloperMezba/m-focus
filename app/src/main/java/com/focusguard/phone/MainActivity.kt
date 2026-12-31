@@ -38,7 +38,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -839,7 +838,7 @@ fun SettingsScreen(themeIdx: Int, onTheme: (Int) -> Unit, onAbout: () -> Unit, o
 
         GlassCard {
             Text("Appearance", fontWeight = FontWeight.Medium)
-            Text("App colors (the focus screen always stays dark)", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            Text("Choose from your original themes and the new appearances.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             Palettes.chunked(2).forEach { pair ->
                 Row(
                     Modifier.fillMaxWidth(),
@@ -1299,6 +1298,7 @@ fun WeekChart(days: List<DayStat>) {
     if (days.isEmpty()) return
     val maxMin = maxOf(60, days.maxOf { it.focusMin })
     val dim = Color(0x22FFFFFF)
+    val barColor = MaterialTheme.colorScheme.primary
     Column {
         Canvas(Modifier.fillMaxWidth().height(if (LocalConfiguration.current.screenWidthDp >= 600) 72.dp else 110.dp)) {
             val slot = size.width / days.size
@@ -1309,7 +1309,7 @@ fun WeekChart(days: List<DayStat>) {
                 if (d.focusMin > 0) {
                     val h = maxOf(size.height * d.focusMin / maxMin, bw)
                     drawRoundRect(
-                        if (i == days.lastIndex) Color.White else Color(0xB3FFFFFF),
+                        if (i == days.lastIndex) barColor else barColor.copy(alpha = 0.72f),
                         Offset(x, size.height - h), Size(bw, h), CornerRadius(bw / 2),
                     )
                 }
