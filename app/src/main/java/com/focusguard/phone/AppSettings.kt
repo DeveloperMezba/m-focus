@@ -43,7 +43,7 @@ object AppSettings {
 
     fun setHaptic(c: Context, v: Boolean) = p(c).edit().putBoolean("set_haptic", v).apply()
     fun setClick(c: Context, v: Boolean) = p(c).edit().putBoolean("set_click", v).apply()
-    fun setTheme(c: Context, v: Int) = p(c).edit().putInt("set_theme", v.coerceIn(0, Palettes.lastIndex)).putBoolean("theme_v2", true).apply()
+    fun setTheme(c: Context, v: Int) = p(c).edit().putInt("set_theme", v.coerceIn(0, Palettes.lastIndex)).putBoolean("theme_v2", true).putBoolean("theme_v3", true).apply()
 }
 
 /** What happens for every minute the dial moves. Haptic on = vibration + a softer click. */
