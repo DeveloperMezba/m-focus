@@ -19,6 +19,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
@@ -136,7 +138,15 @@ class MainActivity : ComponentActivity() {
                                             targetState = tab,
                                             modifier = Modifier.fillMaxSize(),
                                             transitionSpec = {
-                                                fadeIn(tween(150)) togetherWith fadeOut(tween(150))
+                                                val movingForward = targetState > initialState
+                                                (slideInHorizontally(
+                                                    animationSpec = tween(280),
+                                                    initialOffsetX = { width -> if (movingForward) width else -width },
+                                                ) + fadeIn(tween(180))) togetherWith
+                                                    (slideOutHorizontally(
+                                                        animationSpec = tween(280),
+                                                        targetOffsetX = { width -> if (movingForward) -width else width },
+                                                    ) + fadeOut(tween(180)))
                                             },
                                             label = "focus-reports-transition",
                                         ) { page ->
@@ -283,28 +293,24 @@ fun GearIcon(onClick: () -> Unit) {
 
 @Composable
 fun BottomTabs(selected: Int, onSelect: (Int) -> Unit) {
-    BoxWithConstraints(
-        Modifier.fillMaxWidth().background(Color(0x33000000))
-            .navigationBarsPadding().padding(horizontal = 24.dp, vertical = 8.dp)
+    Box(
+        Modifier.fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 24.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        val tabWidth = maxWidth / 2
-        val indicatorOffset by animateDpAsState(
-            targetValue = if (selected == 0) 0.dp else tabWidth,
-            animationSpec = tween(220),
-            label = "bottom-tab-indicator",
-        )
-        Box(Modifier.fillMaxWidth()) {
-            Box(Modifier.matchParentSize()) {
-                Box(
-                    Modifier.offset(x = indicatorOffset)
-                        .width(tabWidth)
-                        .fillMaxHeight()
-                        .padding(4.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Color(0x33FFFFFF))
-                )
-            }
-            Row(Modifier.fillMaxWidth()) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = Color(0xCC14231B),
+            contentColor = Color.White,
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+            shadowElevation = 12.dp,
+        ) {
+            Row(
+                Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 TabItem("Focus", 0, selected == 0, onSelect, Modifier.weight(1f))
                 TabItem("Report", 1, selected == 1, onSelect, Modifier.weight(1f))
             }
@@ -825,10 +831,21 @@ fun AppPicker(onClose: () -> Unit) {
                                     Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    val bitmap = remember(app.pkg) { app.icon?.asImageBitmap() }
-                                    if (bitmap != null) {
+                                    // Load icons only for rows currently composed by LazyColumn.
+                                    // PackageManager icon decoding stays off the main thread.
+                                    val iconBitmap by produceState<android.graphics.Bitmap?>(
+                                        initialValue = null, app.pkg
+                                    ) {
+                                        value = withContext(Dispatchers.IO) {
+                                            runCatching {
+                                                ctx.packageManager.getApplicationIcon(app.pkg)
+                                                    .toBitmap(96, 96)
+                                            }.getOrNull()
+                                        }
+                                    }
+                                    if (iconBitmap != null) {
                                         Image(
-                                            bitmap = bitmap,
+                                            bitmap = iconBitmap!!.asImageBitmap(),
                                             contentDescription = app.label,
                                             modifier = Modifier.size(42.dp).clip(RoundedCornerShape(11.dp)),
                                         )
