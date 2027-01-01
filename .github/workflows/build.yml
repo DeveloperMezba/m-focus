@@ -6,11 +6,13 @@ on:
       - main
       - master
       - automation/android-cicd-test-20261124
+      - vibe/automation-audit-afcdcd
   pull_request:
     branches:
       - main
       - master
       - automation/android-cicd-test-20261124
+      - vibe/automation-audit-afcdcd
   workflow_dispatch:
     inputs:
       app_version_code:
