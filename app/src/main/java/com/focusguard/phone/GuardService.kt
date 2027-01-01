@@ -352,6 +352,10 @@ class GuardService : AccessibilityService() {
         val now = SystemClock.uptimeMillis()
         if (now - (lastAttempt[pkg] ?: 0L) < 4000) return
         lastAttempt[pkg] = now
+        // Bound the map during long sessions: entries older than the debounce window are useless.
+        if (lastAttempt.size > 64) {
+            lastAttempt.entries.removeIf { now - it.value >= 4000 }
+        }
         if (packageManager.getLaunchIntentForPackage(pkg) == null) return
         Session.logAttempt(this, pkg)
     }

@@ -82,16 +82,16 @@ object Apps {
     /** Parts of a package name that only in-call / dialer / telecom windows use. */
     private val CALL_HINTS = listOf("incall", "dialer", "telecom", "callui", "callservice", "telephonyui")
 
-    private var cachedDialers: Set<String>? = null
-    private var cachedDialersAt = 0L
-    private var cachedAllowed: Set<String>? = null
-    private var cachedAllowedAt = 0L
-    private var cachedLaunchers: Set<String>? = null
-    private var cachedLaunchersAt = 0L
-    private var cachedIgnored: Set<String>? = null
-    private var cachedIgnoredAt = 0L
-    private var cachedBrowsers: Set<String>? = null
-    private var cachedBrowsersAt = 0L
+    @Volatile private var cachedDialers: Set<String>? = null
+    @Volatile private var cachedDialersAt = 0L
+    @Volatile private var cachedAllowed: Set<String>? = null
+    @Volatile private var cachedAllowedAt = 0L
+    @Volatile private var cachedLaunchers: Set<String>? = null
+    @Volatile private var cachedLaunchersAt = 0L
+    @Volatile private var cachedIgnored: Set<String>? = null
+    @Volatile private var cachedIgnoredAt = 0L
+    @Volatile private var cachedBrowsers: Set<String>? = null
+    @Volatile private var cachedBrowsersAt = 0L
 
     private fun prefs(c: Context) = c.getSharedPreferences("fg", Context.MODE_PRIVATE)
 

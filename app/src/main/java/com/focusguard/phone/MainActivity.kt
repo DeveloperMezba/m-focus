@@ -772,6 +772,7 @@ fun SettingsScreen(themeIdx: Int, onTheme: (Int) -> Unit, onAbout: () -> Unit, o
 /** Downloads the public GitHub avatar once and reuses the cached image on later visits. */
 private suspend fun loadAuthorAvatar(ctx: Context): android.graphics.Bitmap? = withContext(Dispatchers.IO) {
     val cached = java.io.File(ctx.cacheDir, "author-github-avatar.png")
+    val tmp = java.io.File(ctx.cacheDir, "author-github-avatar.tmp")
     runCatching {
         if (!cached.isFile || cached.length() == 0L) {
             val connection = URL("https://avatars.githubusercontent.com/u/143860563?v=4").openConnection().apply {
@@ -780,7 +781,11 @@ private suspend fun loadAuthorAvatar(ctx: Context): android.graphics.Bitmap? = w
                 setRequestProperty("User-Agent", "M-Focus-Android")
             }
             connection.getInputStream().use { input ->
-                cached.outputStream().use { output -> input.copyTo(output) }
+                tmp.outputStream().use { output -> input.copyTo(output) }
+            }
+            if (!tmp.renameTo(cached)) {
+                tmp.delete()
+                return@runCatching null
             }
         }
         BitmapFactory.decodeFile(cached.absolutePath)
