@@ -8,9 +8,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.rotate
 
 /**
  * Palette indices 0-4 are the original themes and must remain stable for saved preferences.
@@ -70,8 +67,8 @@ fun glassColorFor(idx: Int): Color = Color(Palettes[idx.coerceIn(0, Palettes.las
 fun accentColorFor(idx: Int): Color = Color(Palettes[idx.coerceIn(0, Palettes.lastIndex)].accent)
 
 /**
- * Static, inexpensive botanical backdrop used only on the redesigned Frosted Green pages.
- * It deliberately avoids per-frame blur/shader effects so low-RAM Android 10 devices stay smooth.
+ * Lightweight botanical backdrop for the Frosted Green theme.
+ * Uses only a vertical gradient and two soft radial glows — no paths, no per-frame allocation.
  */
 @Composable
 fun FrostedBackdrop(modifier: Modifier = Modifier) {
@@ -81,72 +78,25 @@ fun FrostedBackdrop(modifier: Modifier = Modifier) {
         drawRect(
             Brush.verticalGradient(
                 listOf(Color(0xFF03170F), Color(0xFF075033), Color(0xFF02140D)),
-            ),
+            )
         )
         drawCircle(
-            Brush.radialGradient(
-                listOf(Color(0x6632D889), Color(0x2222A66A), Color.Transparent),
-                center = Offset(w * 0.12f, h * 0.24f),
-                radius = w * 0.72f,
+            brush = Brush.radialGradient(
+                listOf(Color(0x4632D889), Color.Transparent),
+                center = Offset(w * 0.15f, h * 0.25f),
+                radius = w * 0.7f,
             ),
-            radius = w * 0.72f,
-            center = Offset(w * 0.12f, h * 0.24f),
+            radius = w * 0.7f,
+            center = Offset(w * 0.15f, h * 0.25f),
         )
         drawCircle(
-            Brush.radialGradient(
-                listOf(Color(0x5539C87E), Color(0x1A2CA86A), Color.Transparent),
-                center = Offset(w * 0.92f, h * 0.72f),
-                radius = w * 0.62f,
+            brush = Brush.radialGradient(
+                listOf(Color(0x3A39C87E), Color.Transparent),
+                center = Offset(w * 0.85f, h * 0.75f),
+                radius = w * 0.6f,
             ),
-            radius = w * 0.62f,
-            center = Offset(w * 0.92f, h * 0.72f),
-        )
-
-        // Low-contrast foliage at the edges leaves the centre readable for controls and text.
-        drawLeaf(Offset(w * 0.04f, h * 0.98f), h * 0.31f, w * 0.19f, -31f, 0.34f)
-        drawLeaf(Offset(w * 0.12f, h * 0.92f), h * 0.23f, w * 0.15f, -7f, 0.25f)
-        drawLeaf(Offset(w * 0.98f, h * 0.97f), h * 0.36f, w * 0.20f, 31f, 0.32f)
-        drawLeaf(Offset(w * 0.88f, h * 0.89f), h * 0.24f, w * 0.14f, 8f, 0.23f)
-        drawLeaf(Offset(w * 0.02f, h * 0.63f), h * 0.20f, w * 0.11f, -49f, 0.16f)
-    }
-}
-
-private fun DrawScope.drawLeaf(
-    base: Offset,
-    length: Float,
-    halfWidth: Float,
-    rotationDegrees: Float,
-    opacity: Float,
-) {
-    val tip = Offset(base.x, base.y - length)
-    val path = Path().apply {
-        moveTo(base.x, base.y)
-        cubicTo(
-            base.x - halfWidth * 0.95f, base.y - length * 0.22f,
-            base.x - halfWidth * 0.80f, base.y - length * 0.78f,
-            tip.x, tip.y,
-        )
-        cubicTo(
-            base.x + halfWidth * 0.80f, base.y - length * 0.78f,
-            base.x + halfWidth * 0.95f, base.y - length * 0.22f,
-            base.x, base.y,
-        )
-        close()
-    }
-    rotate(rotationDegrees, pivot = base) {
-        drawPath(
-            path,
-            Brush.linearGradient(
-                listOf(Color(0xFF35C879).copy(alpha = opacity), Color(0xFF0A6C3C).copy(alpha = opacity * 0.45f)),
-                start = base,
-                end = tip,
-            ),
-        )
-        drawLine(
-            Color(0x665DE49A).copy(alpha = opacity),
-            base,
-            tip,
-            strokeWidth = 1.3f,
+            radius = w * 0.6f,
+            center = Offset(w * 0.85f, h * 0.75f),
         )
     }
 }

@@ -19,10 +19,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
@@ -140,15 +136,7 @@ class MainActivity : ComponentActivity() {
                                             targetState = tab,
                                             modifier = Modifier.fillMaxSize(),
                                             transitionSpec = {
-                                                val direction = if (targetState > initialState) 1 else -1
-                                                (fadeIn(tween(180)) + slideInHorizontally(
-                                                    animationSpec = tween(220),
-                                                    initialOffsetX = { fullWidth -> fullWidth * direction / 6 },
-                                                )) togetherWith
-                                                    (fadeOut(tween(140)) + slideOutHorizontally(
-                                                        animationSpec = tween(180),
-                                                        targetOffsetX = { fullWidth -> -fullWidth * direction / 8 },
-                                                    ))
+                                                fadeIn(tween(150)) togetherWith fadeOut(tween(150))
                                             },
                                             label = "focus-reports-transition",
                                         ) { page ->
@@ -192,8 +180,8 @@ class MainActivity : ComponentActivity() {
                                 }
                                 AnimatedVisibility(
                                     visible = showSettings,
-                                    enter = slideInVertically(tween(240)) { it } + fadeIn(tween(180)),
-                                    exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(140)),
+                                    enter = fadeIn(tween(150)),
+                                    exit = fadeOut(tween(150)),
                                 ) {
                                     Box(Modifier.fillMaxSize()) {
                                         if (theme == FROSTED_GREEN_INDEX) {
@@ -258,35 +246,20 @@ fun versionName(ctx: Context): String =
 @Composable
 fun GlassCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val frosted = MaterialTheme.colorScheme.primary == accentColorFor(FROSTED_GREEN_INDEX)
-    val shape = RoundedCornerShape(24.dp)
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = if (frosted) Color(0x99508C70) else MaterialTheme.colorScheme.surface,
         ),
-        shape = shape,
+        shape = RoundedCornerShape(24.dp),
         border = if (frosted) BorderStroke(1.dp, Color.White.copy(alpha = 0.23f)) else null,
         elevation = CardDefaults.cardElevation(defaultElevation = if (frosted) 4.dp else 0.dp),
     ) {
-        Box {
-            if (frosted) {
-                Box(
-                    Modifier.matchParentSize().background(
-                        androidx.compose.ui.graphics.Brush.verticalGradient(
-                            listOf(Color(0x554FE39A), Color(0x22346D50), Color(0x44213F31)),
-                        ),
-                    ),
-                )
-                Box(
-                    Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.28f)),
-                )
-            }
-            Column(
-                Modifier.padding(if (LocalConfiguration.current.screenWidthDp >= 600) 12.dp else 18.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                content = content,
-            )
-        }
+        Column(
+            Modifier.padding(if (LocalConfiguration.current.screenWidthDp >= 600) 12.dp else 18.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            content = content,
+        )
     }
 }
 
@@ -757,19 +730,13 @@ fun AppPicker(onClose: () -> Unit) {
                 val pkg = resolved.activityInfo.packageName
                 if (pkg == ctx.packageName || pkg in Apps.BLOCKED || launchable.containsKey(pkg)) return@forEach
                 val label = runCatching { resolved.loadLabel(pm).toString() }.getOrDefault(pkg)
-                val icon = runCatching {
-                    resolved.loadIcon(pm).toBitmap(80, 80, android.graphics.Bitmap.Config.ARGB_8888)
-                }.getOrNull()
-                launchable[pkg] = PickerApp(pkg, label, icon)
+                launchable[pkg] = PickerApp(pkg, label, null)
             }
             Apps.EXTRA_APP_PACKAGE_HINTS.forEach { pkg ->
                 if (pkg == ctx.packageName || pkg in Apps.BLOCKED || launchable.containsKey(pkg)) return@forEach
                 val appInfo = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull() ?: return@forEach
                 val label = runCatching { pm.getApplicationLabel(appInfo).toString() }.getOrDefault(pkg)
-                val icon = runCatching {
-                    pm.getApplicationIcon(pkg).toBitmap(80, 80, android.graphics.Bitmap.Config.ARGB_8888)
-                }.getOrNull()
-                launchable[pkg] = PickerApp(pkg, label, icon)
+                launchable[pkg] = PickerApp(pkg, label, null)
             }
             launchable.values.sortedBy { it.label.lowercase(Locale.ROOT) }
         }
