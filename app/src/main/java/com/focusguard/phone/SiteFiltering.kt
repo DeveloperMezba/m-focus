@@ -39,14 +39,14 @@ object SocialSiteBlocklist {
 
 /** Parses and creates the minimal DNS messages needed by the VPN's UDP DNS proxy. */
 object DnsWire {
-    private data class Question(val host: String, val endOffset: Int)
+    private data class Question(val host: String, val endOffset: Int, val type: Int, val classification: Int)
 
     fun questionName(message: ByteArray): String? = parseQuestion(message)?.host
 
-    private fun parseQuestion(message: ByteArray): Question? {
+    private fun parseQuestion(message: ByteArray, allowResponse: Boolean = false): Question? {
         if (message.size < 12) return null
         val flags = readU16(message, 2)
-        if ((flags and 0x8000) != 0 || readU16(message, 4) != 1) return null
+        if ((!allowResponse && (flags and 0x8000) != 0) || readU16(message, 4) != 1) return null
 
         var offset = 12
         val labels = ArrayList<String>()
@@ -63,8 +63,10 @@ object DnsWire {
             offset += size
         }
         if (labels.isEmpty() || offset + 4 > message.size) return null
+        val type = readU16(message, offset)
+        val classification = readU16(message, offset + 2)
         offset += 4
-        return Question(labels.joinToString(".").lowercase(Locale.ROOT), offset)
+        return Question(labels.joinToString(".").lowercase(Locale.ROOT), offset, type, classification)
     }
 
     /** NXDOMAIN response for a blocked question, without answer or additional records. */
@@ -84,13 +86,18 @@ object DnsWire {
         response.size >= 4 && (readU16(response, 2) and 0x0200) != 0
 
     fun matchesResponse(query: ByteArray, response: ByteArray): Boolean {
-        if (query.size < 4 || response.size < 12) return false
+        if (query.size < 12 || response.size < 12) return false
+        val queryQuestion = parseQuestion(query) ?: return false
+        val responseQuestion = parseQuestion(response, allowResponse = true) ?: return false
         val queryId = readU16(query, 0)
         val responseId = readU16(response, 0)
         val queryOpcode = readU16(query, 2) and 0x7800
         val flags = readU16(response, 2)
         return queryId == responseId && (flags and 0x8000) != 0 &&
-            (flags and 0x7800) == queryOpcode
+            (flags and 0x7800) == queryOpcode &&
+            responseQuestion.host == queryQuestion.host &&
+            responseQuestion.type == queryQuestion.type &&
+            responseQuestion.classification == queryQuestion.classification
     }
 
     private fun readU16(data: ByteArray, offset: Int): Int =

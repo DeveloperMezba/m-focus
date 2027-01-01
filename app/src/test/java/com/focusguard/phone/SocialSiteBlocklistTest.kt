@@ -56,6 +56,26 @@ class SocialSiteBlocklistTest {
     }
 
     @Test
+    fun rejectsDnsResponseForDifferentQuestion() {
+        val query = dnsQuery("youtube.com")
+        val response = dnsQuery("facebook.com").also {
+            it[2] = 0x81.toByte()
+            it[3] = 0x80.toByte()
+        }
+        assertTrue(!DnsWire.matchesResponse(query, response))
+    }
+
+    @Test
+    fun acceptsDnsResponseWithCaseChangedQuestion() {
+        val query = dnsQuery("YouTube.com")
+        val response = dnsQuery("youtube.COM").also {
+            it[2] = 0x81.toByte()
+            it[3] = 0x80.toByte()
+        }
+        assertTrue(DnsWire.matchesResponse(query, response))
+    }
+
+    @Test
     fun rejectsMalformedDnsQuestions() {
         assertNull(DnsWire.questionName(ByteArray(8)))
         assertNull(DnsWire.questionName(ByteArray(12)))

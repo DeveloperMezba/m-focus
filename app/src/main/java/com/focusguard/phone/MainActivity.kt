@@ -696,6 +696,7 @@ private data class PickerApp(val pkg: String, val label: String, val icon: andro
 @Composable
 fun AppPicker(onClose: () -> Unit) {
     val ctx = LocalContext.current
+    var loading by remember(ctx) { mutableStateOf(true) }
     val apps by produceState<List<PickerApp>>(initialValue = emptyList(), ctx) {
         value = withContext(Dispatchers.IO) {
             val pm = ctx.packageManager
@@ -722,6 +723,7 @@ fun AppPicker(onClose: () -> Unit) {
             }
             launchable.values.sortedBy { it.label.lowercase(Locale.ROOT) }
         }
+        loading = false
     }
     var sel by remember { mutableStateOf(Apps.effectiveExtras(ctx)) }
     var query by remember { mutableStateOf("") }
@@ -783,9 +785,13 @@ fun AppPicker(onClose: () -> Unit) {
                     )
                 }
 
-                if (apps.isEmpty()) {
+                if (loading) {
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
+                    }
+                } else if (apps.isEmpty()) {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Text("No launchable apps found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 } else if (filtered.isEmpty()) {
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {

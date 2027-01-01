@@ -376,6 +376,9 @@ class GuardService : AccessibilityService() {
         val now = SystemClock.uptimeMillis()
         if (now - (lastAttempt[pkg] ?: 0L) < 10_000L) return
         lastAttempt[pkg] = now
+        if (lastAttempt.size > 64) {
+            lastAttempt.entries.removeIf { now - it.value >= 10_000L }
+        }
         Session.logAttempt(this, pkg)
     }
 
