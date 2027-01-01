@@ -133,7 +133,7 @@ class MainActivity : ComponentActivity() {
                             AboutScreen(onBack = { Feedback.selection(this@MainActivity); showAbout = false })
                         } else {
                             Box(Modifier.fillMaxSize()) {
-                                Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                                Box(Modifier.fillMaxSize().statusBarsPadding()) {
                                     Box(Modifier.fillMaxSize()) {
                                         AnimatedContent(
                                             targetState = tab,
