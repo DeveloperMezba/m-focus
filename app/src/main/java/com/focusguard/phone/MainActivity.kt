@@ -24,6 +24,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -133,7 +134,7 @@ class MainActivity : ComponentActivity() {
                         } else {
                             Box(Modifier.fillMaxSize()) {
                                 Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                                    Box(Modifier.weight(1f)) {
+                                    Box(Modifier.fillMaxSize()) {
                                         AnimatedContent(
                                             targetState = tab,
                                             modifier = Modifier.fillMaxSize(),
@@ -183,9 +184,12 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                     }
-                                    BottomTabs(tab) {
-                                        Feedback.selection(this@MainActivity)
-                                        tab = it
+                                    Box(Modifier.align(Alignment.BottomCenter)) {
+                                        BottomTabs(tab) {
+                                            Feedback.selection(this@MainActivity)
+                                            tab = it
+                                            refresh++
+                                        }
                                     }
                                 }
                                 AnimatedVisibility(
@@ -296,15 +300,16 @@ fun BottomTabs(selected: Int, onSelect: (Int) -> Unit) {
     Box(
         Modifier.fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 8.dp),
+            .padding(horizontal = 24.dp)
+            .padding(bottom = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
             shape = RoundedCornerShape(28.dp),
-            color = Color(0xCC14231B),
-            contentColor = Color.White,
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-            shadowElevation = 12.dp,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+            shadowElevation = 10.dp,
         ) {
             Row(
                 Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
@@ -326,7 +331,7 @@ fun TabItem(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val c = if (selected) Color.White else Color(0x99FFFFFF)
+    val c = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
     Column(
         modifier.clip(RoundedCornerShape(20.dp))
             .clickable { onSelect(index) }
@@ -426,7 +431,7 @@ fun Home(
             // Tablets keep the same vertical reading order as phones, but use the full
             // available page height. No side-by-side columns and no nested scrolling.
             Column(
-                Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 12.dp),
+                Modifier.fillMaxSize().padding(start = 28.dp, top = 12.dp, end = 28.dp, bottom = 104.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -452,7 +457,7 @@ fun Home(
             // Phone layout remains vertically scrollable, with a maximum dial size for
             // larger phones and foldables. Small screens keep their familiar interaction.
             Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 128.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 HomeHeader(today, onSettings)
@@ -1199,7 +1204,7 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(
             horizontal = if (tabletLayout) 28.dp else 20.dp,
             vertical = if (tabletLayout) 12.dp else 20.dp,
-        ),
+        ).padding(bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(if (tabletLayout) 10.dp else 14.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1238,6 +1243,11 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
         if (reportPage == 0) {
             val data = strike ?: return@Column
             val strikeColor = MaterialTheme.colorScheme.primary
+            val strikeProgress by animateFloatAsState(
+                targetValue = (data.todayFocus.toFloat() / goal.coerceAtLeast(1)).coerceIn(0f, 1f),
+                animationSpec = tween(350),
+                label = "daily-goal-strike-progress",
+            )
             GlassCard {
                 Column(
                     Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -1255,10 +1265,9 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
                                 Offset(inset, inset), arcSize,
                                 style = Stroke(strokeWidth, cap = StrokeCap.Round),
                             )
-                            val progress = (data.streak / 7f).coerceIn(0.08f, 1f)
                             drawArc(
                                 strikeColor,
-                                -90f, 360f * progress, false,
+                                -90f, 360f * strikeProgress, false,
                                 Offset(inset, inset), arcSize,
                                 style = Stroke(strokeWidth, cap = StrokeCap.Round),
                             )
