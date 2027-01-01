@@ -8,6 +8,8 @@ import org.json.JSONObject
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 data class PhaseInfo(val onBreak: Boolean, val untilChangeMs: Long)
@@ -56,6 +58,15 @@ object Session {
     private const val WALL_CLOCK_SHIFT_THRESHOLD_MS = 60_000L
     private data class Timebase(val startElapsed: Long, val endElapsed: Long, val remainingMs: Long)
     private fun p(c: Context) = c.getSharedPreferences("fg", Context.MODE_PRIVATE)
+    private val dataVersion = AtomicLong(0L)
+    private val reportCache = ConcurrentHashMap<Triple<Long, LocalDate, Int>, Report>()
+    private val periodCache = ConcurrentHashMap<Triple<Long, LocalDate, LocalDate>, PeriodReport>()
+
+    @Synchronized private fun touch() {
+        dataVersion.incrementAndGet()
+        reportCache.clear()
+        periodCache.clear()
+    }
     private fun currentBootCount(c: Context): Int =
         runCatching { Settings.Global.getInt(c.contentResolver, Settings.Global.BOOT_COUNT, -1) }.getOrDefault(-1)
 
@@ -109,7 +120,7 @@ object Session {
         val state=timebase(c) ?: return; val wall=System.currentTimeMillis(); val elapsed=SystemClock.elapsedRealtime()
         p(c).edit().putLong("end",wall+state.remainingMs).putLong("wall_anchor",wall).putLong("elapsed_anchor",elapsed).commit()
     }
-    fun start(c:Context,requested:Int,breakEvery:Int,breakLen:Int) {
+    @Synchronized fun start(c:Context,requested:Int,breakEvery:Int,breakLen:Int) {
         val minutes=requested.coerceIn(1,MAX_SESSION_MINUTES); val wall=System.currentTimeMillis()
         val elapsed=SystemClock.elapsedRealtime().coerceAtLeast(1L); val duration=minutes*60_000L
         p(c).edit().putLong("start",wall).putLong("end",wall+duration).putInt("minutes",minutes)
@@ -117,6 +128,7 @@ object Session {
             .putInt("break_len",breakLen).putString("attempts","{}")
             .putLong("start_elapsed",elapsed).putLong("end_elapsed",elapsed+duration)
             .putInt("boot_count",currentBootCount(c)).putLong("wall_anchor",wall).putLong("elapsed_anchor",elapsed).commit()
+        touch()
     }
     fun hasBreak(total:Int,every:Int,len:Int):Boolean=every>0 && len>0 && every+len+MIN_FOCUS_AFTER_BREAK<=total
     fun focusMinutes(total:Int,every:Int,len:Int):Int {
@@ -170,15 +182,17 @@ object Session {
             .putLong("end",0L).putLong("start",0L).putInt("minutes",0).putInt("break_every",0).putInt("break_len",0)
             .putLong("start_elapsed",0L).putLong("end_elapsed",0L).putInt("boot_count",-1)
             .putLong("wall_anchor",0L).putLong("elapsed_anchor",0L).commit()
+        touch()
         return true
     }
 
     // ---------- distraction attempts ----------
-    fun logAttempt(c: Context, pkg: String) {
+    @Synchronized fun logAttempt(c: Context, pkg: String) {
         if (!SessionClock.isReportableAttemptKey(pkg)) return
         val o = try { JSONObject(p(c).getString("attempts", "{}") ?: "{}") } catch (x: Exception) { JSONObject() }
         o.put(pkg, o.optInt(pkg, 0) + 1)
         p(c).edit().putString("attempts", o.toString()).apply()
+        touch()
     }
 
     // ---------- break preferences (last choice on the home screen) ----------
@@ -211,8 +225,18 @@ object Session {
 
     fun todayMinutes(c: Context): Int = focusByDay(c)[LocalDate.now()] ?: 0
 
+    fun cachedReport(c: Context): Report? {
+        val key = Triple(dataVersion.get(), LocalDate.now(), AppSettings.dailyGoal(c))
+        return reportCache[key]
+    }
+
+    fun cachedPeriodReport(start: LocalDate, end: LocalDate): PeriodReport? =
+        periodCache[Triple(dataVersion.get(), start, end)]
+
     /** Build a report for an arbitrary inclusive date range (Day, Week or Month). */
     fun buildPeriodReport(c: Context, start: LocalDate, end: LocalDate): PeriodReport {
+        val cacheKey = Triple(dataVersion.get(), start, end)
+        periodCache[cacheKey]?.let { return it }
         val byDay = focusByDay(c)
         val days = generateSequence(start) { previous ->
             if (previous.isBefore(end)) previous.plusDays(1) else null
@@ -237,17 +261,23 @@ object Session {
             for (key in a.keys()) if (SessionClock.isReportableAttemptKey(key)) attempts[key] = (attempts[key] ?: 0) + a.optInt(key)
         }
         val sorted = attempts.entries.sortedByDescending { it.value }.map { it.key to it.value }
-        return PeriodReport(
+        val result = PeriodReport(
             days = days,
             totalFocus = days.sumOf { it.focusMin },
             sessions = sessions,
             attempts = sorted,
             attemptsTotal = sorted.sumOf { it.second },
         )
+        if (periodCache.size >= 12) periodCache.clear()
+        periodCache[cacheKey] = result
+        return result
     }
 
     fun buildReport(c: Context): Report {
         val today = LocalDate.now()
+        val goal = AppSettings.dailyGoal(c)
+        val cacheKey = Triple(dataVersion.get(), today, goal)
+        reportCache[cacheKey]?.let { return it }
         val byDay = focusByDay(c)
         val weekStart = today.minusDays(6)
         var sessions = 0
@@ -270,9 +300,12 @@ object Session {
         val streak = SessionClock.consecutiveGoalDays(
             focusByDay = byDay,
             today = today,
-            dailyGoalMinutes = AppSettings.dailyGoal(c),
+            dailyGoalMinutes = goal,
         )
         val sorted = attempts.entries.sortedByDescending { it.value }.map { it.key to it.value }
-        return Report(days, days.sumOf { it.focusMin }, sessions, streak, byDay[today] ?: 0, sorted, sorted.sumOf { it.second })
+        val result = Report(days, days.sumOf { it.focusMin }, sessions, streak, byDay[today] ?: 0, sorted, sorted.sumOf { it.second })
+        if (reportCache.size >= 4) reportCache.clear()
+        reportCache[cacheKey] = result
+        return result
     }
 }

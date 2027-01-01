@@ -336,6 +336,7 @@ class GuardService : AccessibilityService() {
         handler.removeCallbacks(tick)
         chip.hide()
         blocker.hide()
+        KeepAliveService.cancelNotification(this)
         runCatching { stopService(Intent(this, KeepAliveService::class.java)) }
         if (finished) Chime.play()
     }

@@ -130,18 +130,24 @@ class TimerChip(private val svc: AccessibilityService) {
     private val prefs = svc.getSharedPreferences("fg", Context.MODE_PRIVATE)
     private var view: TextView? = null
     private var bg: GradientDrawable? = null
+    private var normalBackground = Color.WHITE
+    private var normalText = Color.parseColor("#2D1B69")
+    private val breakBackground = Color.parseColor("#9BE8B8")
+    private val breakText = Color.parseColor("#2D1B69")
 
     @android.annotation.SuppressLint("ClickableViewAccessibility")
     fun show() {
         if (view != null) return
         val frosted = AppSettings.theme(svc) == FROSTED_GREEN_INDEX
+        normalBackground = if (frosted) Color.parseColor("#B31C6844") else Color.WHITE
+        normalText = if (frosted) Color.WHITE else Color.parseColor("#2D1B69")
         val shape = GradientDrawable().apply {
             cornerRadius = svc.dp(16).toFloat()
-            setColor(Color.parseColor(if (frosted) "#B31C6844" else "#FFFFFF"))
+            setColor(normalBackground)
             if (frosted) setStroke(svc.dp(1), Color.parseColor("#66FFFFFF"))
         }
         val tv = TextView(svc).apply {
-            setTextColor(Color.parseColor(if (frosted) "#FFFFFF" else "#2D1B69"))
+            setTextColor(normalText)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTypeface(typeface, Typeface.BOLD)
             setPadding(svc.dp(10), svc.dp(3), svc.dp(10), svc.dp(3))
@@ -205,8 +211,11 @@ class TimerChip(private val svc: AccessibilityService) {
 
     /** breakMode = green chip with "Break mm:ss". */
     fun update(text: String, breakMode: Boolean) {
-        view?.text = text
-        bg?.setColor(Color.parseColor(if (breakMode) "#9BE8B8" else "#FFFFFF"))
+        view?.let {
+            it.text = text
+            it.setTextColor(if (breakMode) breakText else normalText)
+        }
+        bg?.setColor(if (breakMode) breakBackground else normalBackground)
     }
 }
 

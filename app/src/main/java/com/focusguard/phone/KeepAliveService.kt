@@ -3,6 +3,7 @@ package com.focusguard.phone
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.LinkProperties
@@ -34,8 +35,14 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class KeepAliveService : VpnService() {
     companion object {
+        const val NOTIFICATION_ID = 1
+
         @Volatile private var tunnelReady = false
         fun isTunnelActive(): Boolean = tunnelReady
+
+        fun cancelNotification(c: Context) {
+            runCatching { c.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID) }
+        }
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -69,21 +76,20 @@ class KeepAliveService : VpnService() {
     override fun onBind(intent: Intent?): IBinder? = super.onBind(intent)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val active = Session.isActive(this)
+        val remaining = Session.remainingMs(this)
+        val active = remaining > 0L
         // startForeground() must come first, even when there is nothing to do.
         runCatching {
-            val n = notification(active)
+            val n = notification(active, remaining)
             if (Build.VERSION.SDK_INT >= 34) {
-                startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
+                startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
             } else {
-                startForeground(1, n)
+                startForeground(NOTIFICATION_ID, n)
             }
         }
         if (!active) {
             Session.complete(this)
-            stopTunnel()
-            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
-            stopSelf()
+            finish()
             return START_NOT_STICKY
         }
 
@@ -94,13 +100,26 @@ class KeepAliveService : VpnService() {
             tunnelReady = false
             GuardService.instance?.onFilteringStopped()
         }
-        handler.postDelayed({
-            if (!Session.isActive(this)) {
-                stopTunnel()
-                stopSelf()
-            }
-        }, Session.remainingMs(this) + 2000)
+        scheduleSessionEnd()
         return START_STICKY
+    }
+
+    private fun scheduleSessionEnd() {
+        val remaining = Session.remainingMs(this)
+        handler.postDelayed({
+            if (Session.isActive(this)) {
+                scheduleSessionEnd()
+            } else {
+                finish()
+            }
+        }, remaining.coerceAtLeast(1L))
+    }
+
+    private fun finish() {
+        stopTunnel()
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        cancelNotification(this)
+        stopSelf()
     }
 
     private fun startTunnel(): Boolean {
@@ -299,7 +318,7 @@ class KeepAliveService : VpnService() {
         underlyingNetwork = null
     }
 
-    private fun notification(active: Boolean): Notification {
+    private fun notification(active: Boolean, remainingMs: Long): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
             nm.createNotificationChannel(
@@ -311,9 +330,13 @@ class KeepAliveService : VpnService() {
         builder.setSmallIcon(android.R.drawable.ic_lock_idle_lock)
             .setContentTitle("M Focus")
             .setContentText(if (active) "Focus session running" else "Finishing session")
-            .setOngoing(true)
-        if (active) builder.setShowWhen(true).setWhen(Session.endAt(this))
-            .setUsesChronometer(true).setChronometerCountDown(true)
+            .setOngoing(active)
+        if (active && remainingMs > 0L) {
+            builder.setShowWhen(true).setWhen(System.currentTimeMillis() + remainingMs)
+                .setUsesChronometer(true).setChronometerCountDown(true)
+        } else {
+            builder.setShowWhen(false).setUsesChronometer(false)
+        }
         return builder.build()
     }
 
@@ -329,6 +352,7 @@ class KeepAliveService : VpnService() {
         if (Session.endAt(this) > 0) Session.complete(this)
         handler.removeCallbacksAndMessages(null)
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        cancelNotification(this)
         super.onDestroy()
     }
 }

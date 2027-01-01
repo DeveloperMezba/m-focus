@@ -16,12 +16,16 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -109,7 +113,12 @@ class MainActivity : ComponentActivity() {
             var showSettings by remember { mutableStateOf(false) }
             var showAbout by remember { mutableStateOf(false) }
             BackHandler(enabled = showSettings || showAbout) {
-                if (showAbout) showAbout = false else showSettings = false
+                if (showAbout) {
+                    showAbout = false
+                } else {
+                    showSettings = false
+                    refresh++
+                }
             }
             FocusTheme(theme) {
                 Surface(Modifier.fillMaxSize(), color = Color.Transparent, contentColor = Color.White) {
@@ -123,70 +132,85 @@ class MainActivity : ComponentActivity() {
 
                         if (showAbout) {
                             AboutScreen(onBack = { Feedback.selection(this@MainActivity); showAbout = false })
-                        } else if (showSettings) {
-                            SettingsScreen(
-                                theme,
-                                { theme = it; AppSettings.setTheme(this@MainActivity, it) },
-                                onAbout = { Feedback.selection(this@MainActivity); showAbout = true },
-                            ) {
-                                Feedback.selection(this@MainActivity)
-                                showSettings = false
-                            }
                         } else {
-                            Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                                Box(Modifier.weight(1f)) {
-                                    AnimatedContent(
-                                        targetState = tab,
-                                        modifier = Modifier.fillMaxSize(),
-                                        transitionSpec = {
-                                            val direction = if (targetState > initialState) 1 else -1
-                                            (fadeIn(tween(180)) + slideInHorizontally(
-                                                animationSpec = tween(220),
-                                                initialOffsetX = { fullWidth -> fullWidth * direction / 6 },
-                                            )) togetherWith
-                                                (fadeOut(tween(140)) + slideOutHorizontally(
-                                                    animationSpec = tween(180),
-                                                    targetOffsetX = { fullWidth -> -fullWidth * direction / 8 },
-                                                ))
-                                        },
-                                        label = "focus-reports-transition",
-                                    ) { page ->
-                                        if (page == 0) {
-                                            Home(
-                                                home,
-                                                refresh,
-                                                { Feedback.selection(this@MainActivity); showSettings = true },
-                                                onRequestStart = { startSession ->
-                                                    if (!Apps.needsSiteFiltering(this@MainActivity)) {
-                                                        startSession()
-                                                    } else {
-                                                        val consentIntent = VpnService.prepare(this@MainActivity)
-                                                        if (consentIntent == null) {
+                            Box(Modifier.fillMaxSize()) {
+                                Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                                    Box(Modifier.weight(1f)) {
+                                        AnimatedContent(
+                                            targetState = tab,
+                                            modifier = Modifier.fillMaxSize(),
+                                            transitionSpec = {
+                                                val direction = if (targetState > initialState) 1 else -1
+                                                (fadeIn(tween(180)) + slideInHorizontally(
+                                                    animationSpec = tween(220),
+                                                    initialOffsetX = { fullWidth -> fullWidth * direction / 6 },
+                                                )) togetherWith
+                                                    (fadeOut(tween(140)) + slideOutHorizontally(
+                                                        animationSpec = tween(180),
+                                                        targetOffsetX = { fullWidth -> -fullWidth * direction / 8 },
+                                                    ))
+                                            },
+                                            label = "focus-reports-transition",
+                                        ) { page ->
+                                            if (page == 0) {
+                                                Home(
+                                                    home,
+                                                    refresh,
+                                                    { Feedback.selection(this@MainActivity); showSettings = true },
+                                                    onRequestStart = { startSession ->
+                                                        if (!Apps.needsSiteFiltering(this@MainActivity)) {
                                                             startSession()
                                                         } else {
-                                                            pendingFocusStart = startSession
-                                                            vpnPermissionLauncher.launch(consentIntent)
+                                                            val consentIntent = VpnService.prepare(this@MainActivity)
+                                                            if (consentIntent == null) {
+                                                                startSession()
+                                                            } else {
+                                                                pendingFocusStart = startSession
+                                                                vpnPermissionLauncher.launch(consentIntent)
+                                                            }
                                                         }
+                                                    },
+                                                ) {
+                                                    runCatching {
+                                                        ContextCompat.startForegroundService(this@MainActivity, Intent(this@MainActivity, KeepAliveService::class.java))
                                                     }
-                                                },
-                                            ) {
-                                                runCatching {
-                                                    ContextCompat.startForegroundService(this@MainActivity, Intent(this@MainActivity, KeepAliveService::class.java))
+                                                    GuardService.instance?.onSessionStarted()
+                                                    finishAndRemoveTask()
                                                 }
-                                                GuardService.instance?.onSessionStarted()
-                                                finishAndRemoveTask()
-                                            }
-                                        } else {
-                                            ReportScreen(refresh) {
-                                                Feedback.selection(this@MainActivity)
-                                                showSettings = true
+                                            } else {
+                                                ReportScreen(refresh) {
+                                                    Feedback.selection(this@MainActivity)
+                                                    showSettings = true
+                                                }
                                             }
                                         }
                                     }
+                                    BottomTabs(tab) {
+                                        Feedback.selection(this@MainActivity)
+                                        tab = it
+                                    }
                                 }
-                                BottomTabs(tab) {
-                                    Feedback.selection(this@MainActivity)
-                                    tab = it
+                                AnimatedVisibility(
+                                    visible = showSettings,
+                                    enter = slideInVertically(tween(240)) { it } + fadeIn(tween(180)),
+                                    exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(140)),
+                                ) {
+                                    Box(Modifier.fillMaxSize()) {
+                                        if (theme == FROSTED_GREEN_INDEX) {
+                                            FrostedBackdrop(Modifier.fillMaxSize())
+                                        } else {
+                                            Box(Modifier.fillMaxSize().background(gradientFor(theme)))
+                                        }
+                                        SettingsScreen(
+                                            theme,
+                                            { theme = it; AppSettings.setTheme(this@MainActivity, it) },
+                                            onAbout = { Feedback.selection(this@MainActivity); showAbout = true },
+                                        ) {
+                                            Feedback.selection(this@MainActivity)
+                                            showSettings = false
+                                            refresh++
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -233,13 +257,12 @@ fun versionName(ctx: Context): String =
 
 @Composable
 fun GlassCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val theme = AppSettings.theme(LocalContext.current)
-    val frosted = theme == FROSTED_GREEN_INDEX
+    val frosted = MaterialTheme.colorScheme.primary == accentColorFor(FROSTED_GREEN_INDEX)
     val shape = RoundedCornerShape(24.dp)
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = if (frosted) Color(0x99508C70) else glassColorFor(theme),
+            containerColor = if (frosted) Color(0x99508C70) else MaterialTheme.colorScheme.surface,
         ),
         shape = shape,
         border = if (frosted) BorderStroke(1.dp, Color.White.copy(alpha = 0.23f)) else null,
@@ -287,21 +310,46 @@ fun GearIcon(onClick: () -> Unit) {
 
 @Composable
 fun BottomTabs(selected: Int, onSelect: (Int) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().background(Color(0x33000000)).navigationBarsPadding().padding(horizontal = 24.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().background(Color(0x33000000))
+            .navigationBarsPadding().padding(horizontal = 24.dp, vertical = 8.dp)
     ) {
-        TabItem("Focus", 0, selected == 0, onSelect)
-        TabItem("Report", 1, selected == 1, onSelect)
+        val tabWidth = maxWidth / 2
+        val indicatorOffset by animateDpAsState(
+            targetValue = if (selected == 0) 0.dp else tabWidth,
+            animationSpec = tween(220),
+            label = "bottom-tab-indicator",
+        )
+        Box(Modifier.fillMaxWidth()) {
+            Box(Modifier.matchParentSize()) {
+                Box(
+                    Modifier.offset(x = indicatorOffset)
+                        .width(tabWidth)
+                        .fillMaxHeight()
+                        .padding(4.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0x33FFFFFF))
+                )
+            }
+            Row(Modifier.fillMaxWidth()) {
+                TabItem("Focus", 0, selected == 0, onSelect, Modifier.weight(1f))
+                TabItem("Report", 1, selected == 1, onSelect, Modifier.weight(1f))
+            }
+        }
     }
 }
 
 @Composable
-fun TabItem(label: String, index: Int, selected: Boolean, onSelect: (Int) -> Unit) {
+fun TabItem(
+    label: String,
+    index: Int,
+    selected: Boolean,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val c = if (selected) Color.White else Color(0x99FFFFFF)
     Column(
-        Modifier.clip(RoundedCornerShape(20.dp))
-            .background(if (selected) Color(0x33FFFFFF) else Color.Transparent)
+        modifier.clip(RoundedCornerShape(20.dp))
             .clickable { onSelect(index) }
             .padding(horizontal = 30.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -366,7 +414,8 @@ fun Home(
 
     // Permission settings are opened externally. MainActivity increments refresh in onResume(),
     // so polling every second here only caused avoidable recompositions while Home was visible.
-    val a11y = remember(refresh) { a11yEnabled(ctx) && GuardService.instance != null }
+    val a11yServiceEnabled = remember(refresh) { a11yEnabled(ctx) }
+    val a11y = remember(refresh) { a11yServiceEnabled && GuardService.instance != null }
     val battery = remember(refresh) { batteryOk(ctx) }
     val notif = remember(refresh) {
         NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName)
@@ -415,7 +464,7 @@ fun Home(
                     )
                 }
                 HomeQuickTimePresets(state)
-                HomeSetupCards(ctx, stop, { Diag.markSeen(ctx); stopSeen++ }, a11y, notif, battery)
+                HomeSetupCards(ctx, stop, { Diag.markSeen(ctx); stopSeen++ }, a11y, a11yServiceEnabled, notif, battery)
                 BreakSettingsCard(ctx, state, breakWorks)
                 AllowedAppsCard(extras, slots) { Feedback.selection(ctx); showPicker = true }
                 HomeStartButton(ready) { confirm = true }
@@ -428,7 +477,7 @@ fun Home(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 HomeHeader(today, onSettings)
-                HomeSetupCards(ctx, stop, { Diag.markSeen(ctx); stopSeen++ }, a11y, notif, battery)
+                HomeSetupCards(ctx, stop, { Diag.markSeen(ctx); stopSeen++ }, a11y, a11yServiceEnabled, notif, battery)
                 Dial(
                     state.minutes,
                     { state.minutes = it },
@@ -482,6 +531,7 @@ private fun HomeSetupCards(
     stop: Pair<Long, String>?,
     onStopSeen: () -> Unit,
     a11y: Boolean,
+    a11yServiceEnabled: Boolean,
     notif: Boolean,
     battery: Boolean,
 ) {
@@ -495,7 +545,7 @@ private fun HomeSetupCards(
     }
     if (!a11y) SetupRow(
         "1. Turn on accessibility",
-        if (a11yEnabled(ctx)) "It stopped. Turn it off and on again." else "Needed to close blocked apps.",
+        if (a11yServiceEnabled) "It stopped. Turn it off and on again." else "Needed to close blocked apps.",
         "Open settings",
     ) { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
     if (!notif) SetupRow(
@@ -1124,10 +1174,10 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
     }
 
     // Keep the Strike summary and full Day / Week / Month report as separate calculations.
-    val strikeState by produceState<Report?>(initialValue = null, refresh) {
+    val strikeState by produceState<Report?>(initialValue = Session.cachedReport(ctx), refresh) {
         value = withContext(Dispatchers.Default) { Session.buildReport(ctx) }
     }
-    val periodState by produceState<PeriodReport?>(initialValue = null, refresh, period, selectedDate) {
+    val periodState by produceState<PeriodReport?>(initialValue = Session.cachedPeriodReport(start, end), refresh, period, selectedDate) {
         value = withContext(Dispatchers.Default) { Session.buildPeriodReport(ctx, start, end) }
     }
 
