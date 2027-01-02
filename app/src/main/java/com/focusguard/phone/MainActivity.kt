@@ -15,13 +15,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
@@ -52,6 +46,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -285,7 +281,7 @@ fun GlassCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.()
     val shape = RoundedCornerShape(24.dp)
     Column(
         modifier.fillMaxWidth()
-            .then(if (frosted) Modifier.frostedGlass(shape) else Modifier.clip(shape).background(MaterialTheme.colorScheme.surface))
+            .then(if (frosted) Modifier.glassTint(shape) else Modifier.clip(shape).background(MaterialTheme.colorScheme.surface))
             .padding(if (LocalConfiguration.current.screenWidthDp >= 600) 12.dp else 18.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
         content = content,
@@ -346,7 +342,7 @@ private fun SlidingSelector(
     BoxWithConstraints(Modifier.fillMaxWidth().clip(shape).background(Color(0x40000000)).padding(4.dp)) {
         val itemWidth = maxWidth / labels.size
         val offset by animateDpAsState(itemWidth * selected, tween(300), label = "selector")
-        Box(Modifier.offset(x = offset).size(itemWidth, 40.dp).clip(shape).background(highlight))
+        Box(Modifier.offset { IntOffset(offset.roundToPx(), 0) }.size(itemWidth, 40.dp).clip(shape).background(highlight))
         Row {
             labels.forEachIndexed { index, label ->
                 Box(
@@ -1214,15 +1210,22 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
     val strikeState by produceState<Report?>(initialValue = Session.cachedReport(ctx), refresh) {
         value = withContext(Dispatchers.Default) { Session.buildReport(ctx) }
     }
-    val periodState by produceState(
-        initialValue = Session.cachedPeriodReport(start, end)?.let { period to it }, refresh, period, selectedDate,
-    ) {
-        value = withContext(Dispatchers.Default) { period to Session.buildPeriodReport(ctx, start, end) }
+    // Day, Week and Month are prepared together, so switching between them is instant.
+    val periodState by produceState<Map<String, PeriodReport>?>(initialValue = null, refresh, selectedDate) {
+        value = withContext(Dispatchers.Default) {
+            val weekStart = selectedDate.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.SATURDAY))
+            val monthStart = selectedDate.withDayOfMonth(1)
+            mapOf(
+                "Day" to Session.buildPeriodReport(ctx, selectedDate, selectedDate),
+                "Week" to Session.buildPeriodReport(ctx, weekStart, weekStart.plusDays(6)),
+                "Month" to Session.buildPeriodReport(ctx, monthStart, monthStart.plusMonths(1).minusDays(1)),
+            )
+        }
     }
 
     val strike = strikeState
-    val shown = periodState
-    if (strike == null || shown == null) {
+    val reports = periodState
+    if (strike == null || reports == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(strokeWidth = 2.dp)
         }
@@ -1269,18 +1272,8 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
             MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary,
         ) { Feedback.selection(ctx); reportPage = it }
 
-        // Strike <-> Daily Progress: the two pages slide sideways.
-        AnimatedContent(
-            targetState = reportPage,
-            transitionSpec = {
-                val direction = if (targetState > initialState) 1 else -1
-                (slideInHorizontally(tween(300)) { it * direction } togetherWith
-                    slideOutHorizontally(tween(300)) { -it * direction })
-                    .using(SizeTransform(clip = false))
-            },
-            label = "report-page",
-        ) { page ->
-        Column(verticalArrangement = Arrangement.spacedBy(if (tabletLayout) 10.dp else 14.dp)) {
+        // Strike <-> Daily Progress: the new page glides in from its side.
+        PageEnter(reportPage, fromSide = true, gap = if (tabletLayout) 10.dp else 14.dp) { page ->
         if (page == 0) {
             val data = strike
             val strikeColor = MaterialTheme.colorScheme.primary
@@ -1359,18 +1352,9 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
                 }
             }
 
-            // Day / Week / Month: a softer fade with a slight zoom.
-            AnimatedContent(
-                targetState = shown,
-                contentKey = { it.first },
-                transitionSpec = {
-                    ((fadeIn(tween(260, delayMillis = 60)) + scaleIn(tween(260, delayMillis = 60), initialScale = 0.94f)) togetherWith
-                        fadeOut(tween(90)))
-                        .using(SizeTransform(clip = false))
-                },
-                label = "report-period",
-            ) { (shownPeriod, report) ->
-            Column(verticalArrangement = Arrangement.spacedBy(if (tabletLayout) 10.dp else 14.dp)) {
+            // Day / Week / Month: a short rise and fade.
+            PageEnter(period, fromSide = false, gap = if (tabletLayout) 10.dp else 14.dp) { shownPeriod ->
+            val report = reports.getValue(shownPeriod)
             when (shownPeriod) {
                 "Day" -> {
                     val focus = report.days.firstOrNull()?.focusMin ?: 0
@@ -1462,10 +1446,43 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
                 }
             }
             }
-            }
         }
         }
-        }
+    }
+}
+
+/**
+ * Animates only the page that is coming in. The old page is dropped at once, so the two never
+ * overlap or stretch the screen, and a quick second tap takes effect immediately.
+ */
+@Composable
+private fun <T : Any> PageEnter(
+    target: T,
+    fromSide: Boolean,
+    gap: androidx.compose.ui.unit.Dp,
+    content: @Composable ColumnScope.(T) -> Unit,
+) {
+    var previous by remember { mutableStateOf(target) }
+    var direction by remember { mutableIntStateOf(1) }
+    val progress = remember { Animatable(1f) }
+    LaunchedEffect(target) {
+        if (target == previous) return@LaunchedEffect
+        direction = if (target.toString() == "0") -1 else 1
+        previous = target
+        progress.snapTo(0f)
+        progress.animateTo(1f, tween(200))
+    }
+    key(target) {
+        Column(
+            Modifier.fillMaxWidth().graphicsLayer {
+                // On the very first frame the effect has not run yet: keep the new page hidden.
+                val p = if (target == previous) progress.value else 0f
+                alpha = p
+                if (fromSide) translationX = (1f - p) * direction * 48.dp.toPx()
+                else translationY = (1f - p) * 16.dp.toPx()
+            },
+            verticalArrangement = Arrangement.spacedBy(gap),
+        ) { content(target) }
     }
 }
 

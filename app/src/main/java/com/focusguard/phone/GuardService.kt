@@ -36,6 +36,13 @@ class GuardService : AccessibilityService() {
     private var transitionUntil = 0L                       // ~1s after tapping an app on the lock screen
     private val tempAllowed = mutableSetOf<String>()       // helper packages of an app that was just launched
     private val lastAttempt = mutableMapOf<String, Long>() // debounce for the distraction report
+
+    /**
+     * Right after a session starts, a break or call ends, or the screen comes on, Android brings
+     * whatever was underneath back to the front. The user did not open it, so it is not counted.
+     */
+    private var quietUntil = 0L
+    private fun stayQuiet() { quietUntil = SystemClock.uptimeMillis() + 4_000L }
     private val audio by lazy { getSystemService(AudioManager::class.java) }
 
     /** Set right after "Return to call": the lock screen must never cover the call screen. */
@@ -116,6 +123,7 @@ class GuardService : AccessibilityService() {
         if (ph.onBreak != onBreak) {
             onBreak = ph.onBreak
             tempAllowed.clear()
+            stayQuiet()
             if (onBreak) {
                 blocker.hide(); chip.show()
             } else {
@@ -127,6 +135,7 @@ class GuardService : AccessibilityService() {
         }
         if (call != wasInCall) {
             wasInCall = call
+            stayQuiet()
             if (call) {
                 // The call screen is about to come to the front: never cover it. As soon as the
                 // user leaves it, the window events put the focus lock back (see handleEvent).
@@ -145,6 +154,7 @@ class GuardService : AccessibilityService() {
         // While the system lock screen is up the overlay stays hidden; put it back once unlocked.
         if (restoreAfterUnlock && !keyguardLocked()) {
             restoreAfterUnlock = false
+            stayQuiet()
             if (!onBreak && !call && !blocker.isShowing()) {
                 if (isAllowed(lastPkg)) showChip() else showBlocker()
             }
@@ -167,6 +177,7 @@ class GuardService : AccessibilityService() {
                 if (!Session.isActive(c)) return
                 // Never cover the system lock screen, or the phone could not be unlocked.
                 if (keyguardLocked()) { hideAll(); return }
+                stayQuiet()
                 when {
                     onBreak -> chip.show()
                     callActive() && isCallWindow(lastPkg ?: "", "") -> chip.show()
@@ -208,6 +219,7 @@ class GuardService : AccessibilityService() {
     }
 
     private fun connectInner() {
+        stayQuiet()
         // The system can bind the service again after it was restarted: never stack overlays.
         if (::chip.isInitialized) runCatching { chip.hide() }
         if (::blocker.isInitialized) runCatching { blocker.hide() }
@@ -289,6 +301,7 @@ class GuardService : AccessibilityService() {
     }
 
     private fun sessionStartedInner() {
+        stayQuiet()
         onBreak = false
         tempAllowed.clear()
         if (callActive()) {                   // a session started during a call: keep the call usable
@@ -355,6 +368,9 @@ class GuardService : AccessibilityService() {
      */
     private fun recordAttempt(pkg: String, cls: String) {
         if (pkg.isBlank() || cls.isBlank() || pkg == packageName) return
+        if (SystemClock.uptimeMillis() < quietUntil || keyguardLocked()) return
+        // Apps that open something by themselves while the screen is off are not attempts either.
+        if (getSystemService(android.os.PowerManager::class.java)?.isInteractive == false) return
         if (pkg in Apps.ignoredPackages(this) || pkg in Apps.launcherPackages(this)) return
         if (Apps.isTamperPackage(pkg) || Apps.isSystemPackage(this, pkg)) return
         if (Apps.isCallUi(this, pkg, cls)) return
@@ -460,6 +476,7 @@ class GuardService : AccessibilityService() {
         }
         // Notification shade, keyboard, permission dialogs: keep the current state.
         if (pkg in Apps.ignoredPackages(this)) return
+        val previousPkg = lastPkg
         lastPkg = pkg
         val isLauncher = pkg in Apps.launcherPackages(this)
         when {
@@ -468,7 +485,8 @@ class GuardService : AccessibilityService() {
             SystemClock.uptimeMillis() < transitionUntil && (isLauncher || pkg == packageName) -> {}
             // Home, recents, app drawer: always back to the lock screen.
             isLauncher -> { tempAllowed.clear(); showBlocker() }
-            else -> { recordAttempt(pkg, cls); showBlocker() }
+            // The same app changing its own screens underneath the lock is still one attempt.
+            else -> { if (pkg != previousPkg) recordAttempt(pkg, cls); showBlocker() }
         }
     }
 

@@ -58,3 +58,9 @@ fun Modifier.frostedGlass(shape: Shape): Modifier = composed {
         .background(Brush.verticalGradient(listOf(Color(0x2EC8FFE0), Color(0x16C8FFE0))))
         .border(1.dp, Brush.verticalGradient(listOf(Color(0x66FFFFFF), Color(0x1FFFFFFF))), shape)
 }
+
+/** The same glass look for cards that sit directly on the background. */
+fun Modifier.glassTint(shape: Shape): Modifier = this
+    .clip(shape)
+    .background(Brush.verticalGradient(listOf(Color(0x2EC8FFE0), Color(0x16C8FFE0))))
+    .border(1.dp, Brush.verticalGradient(listOf(Color(0x66FFFFFF), Color(0x1FFFFFFF))), shape)
