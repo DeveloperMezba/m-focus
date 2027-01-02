@@ -22,7 +22,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -1284,11 +1284,9 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
         if (page == 0) {
             val data = strike
             val strikeColor = MaterialTheme.colorScheme.primary
-            val strikeProgress by animateFloatAsState(
-                targetValue = (data.todayFocus.toFloat() / goal.coerceAtLeast(1)).coerceIn(0f, 1f),
-                animationSpec = tween(350),
-                label = "daily-goal-strike-progress",
-            )
+            val goalFraction = (data.todayFocus.toFloat() / goal.coerceAtLeast(1)).coerceIn(0f, 1f)
+            val strikeProgress = remember { Animatable(0f) }
+            LaunchedEffect(goalFraction) { strikeProgress.animateTo(goalFraction, tween(700)) }
             GlassCard {
                 Column(
                     Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -1306,9 +1304,10 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
                                 Offset(inset, inset), arcSize,
                                 style = Stroke(strokeWidth, cap = StrokeCap.Round),
                             )
-                            drawArc(
+                            // A round cap would leave a dot at 0%, so draw nothing then.
+                            if (strikeProgress.value > 0f) drawArc(
                                 strikeColor,
-                                -90f, 360f * strikeProgress, false,
+                                -90f, 360f * strikeProgress.value, false,
                                 Offset(inset, inset), arcSize,
                                 style = Stroke(strokeWidth, cap = StrokeCap.Round),
                             )
@@ -1319,6 +1318,11 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
                             Text("Strikes", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                         }
                     }
+                    Text(
+                        if (data.todayFocus >= goal) "Today's goal completed"
+                        else "${(goalFraction * 100).toInt()}% of today's ${fmtHM(goal)} goal",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp,
+                    )
                 }
             }
 
@@ -1335,7 +1339,7 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
             val periods = listOf("Day", "Week", "Month")
             SlidingSelector(
                 periods, periods.indexOf(period),
-                Color(0x4D5DDB96), MaterialTheme.colorScheme.primary,
+                MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary,
             ) { Feedback.selection(ctx); period = periods[it] }
 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1441,7 +1445,7 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
                         Text("Monthly calendar", fontWeight = FontWeight.Medium)
                         MonthCalendar(report.days, goal)
                         Text(
-                            "More focus = brighter day · ✓ = daily goal reached",
+                            "Filled with ✓ = daily goal reached · faint = partly done",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 11.sp,
                         )
@@ -1505,18 +1509,33 @@ private fun MonthCalendar(days: List<DayStat>, goal: Int) {
         cells.chunked(7).forEach { week ->
             Row(Modifier.fillMaxWidth()) {
                 week.forEach { day ->
-                    val alpha = if (day == null || day.focusMin == 0) 0.07f
-                        else (0.12f + 0.48f * (day.focusMin.toFloat() / goal).coerceIn(0f, 1f))
+                    val done = day != null && day.focusMin >= goal
+                    val partial = if (day == null || goal <= 0) 0f else (day.focusMin.toFloat() / goal).coerceIn(0f, 1f)
+                    // Finished day: solid theme colour with dark text. Otherwise: faint fill with white text.
+                    val fill = when {
+                        done -> MaterialTheme.colorScheme.primary
+                        partial > 0f -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f + 0.16f * partial)
+                        else -> Color.White.copy(alpha = 0.07f)
+                    }
+                    val ink = if (done) MaterialTheme.colorScheme.onPrimary else Color.White
                     Box(
-                        Modifier.weight(1f).padding(2.dp).height(if (LocalConfiguration.current.screenWidthDp >= 600) 25.dp else 38.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(Color.White.copy(alpha = alpha)),
+                        Modifier.weight(1f).padding(2.dp).height(44.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(fill),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (day != null) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                                Text("${day.date.dayOfMonth}", fontSize = 12.sp)
-                                if (day.focusMin >= goal) Text("✓", fontSize = 9.sp, color = Color.White)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    "${day.date.dayOfMonth}", color = ink, fontSize = 13.sp, lineHeight = 15.sp,
+                                    fontWeight = if (done) FontWeight.Bold else FontWeight.Normal,
+                                )
+                                if (done) Canvas(Modifier.padding(top = 3.dp).size(width = 13.dp, height = 9.dp)) {
+                                    val stroke = 2.dp.toPx()
+                                    val corner = Offset(size.width * 0.38f, size.height - stroke / 2)
+                                    drawLine(ink, Offset(stroke / 2, size.height * 0.5f), corner, stroke, StrokeCap.Round)
+                                    drawLine(ink, corner, Offset(size.width - stroke / 2, stroke / 2), stroke, StrokeCap.Round)
+                                }
                             }
                         }
                     }
