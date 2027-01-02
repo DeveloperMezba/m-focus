@@ -7,10 +7,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
-import android.graphics.Path
-import android.graphics.LinearGradient
-import android.graphics.RadialGradient
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -24,6 +20,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.drawable.toBitmap
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -41,78 +38,6 @@ fun Context.statusBarHeight(): Int {
 fun Context.navBarHeight(): Int {
     val id = resources.getIdentifier("navigation_bar_height", "dimen", "android")
     return if (id > 0) resources.getDimensionPixelSize(id) else 0
-}
-
-/**
- * Lightweight static botanical wallpaper for the active-focus lock screen.
- * Drawn once as vector paths (no continuously animated blur or large bitmap allocation).
- */
-private class FrostedLeafBackdropView(ctx: Context) : View(ctx) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val w = width.toFloat()
-        val h = height.toFloat()
-        paint.shader = LinearGradient(
-            0f, 0f, 0f, h,
-            intArrayOf(Color.rgb(3, 23, 15), Color.rgb(7, 75, 46), Color.rgb(2, 19, 12)),
-            null,
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawRect(0f, 0f, w, h, paint)
-        paint.shader = RadialGradient(
-            w * 0.12f, h * 0.24f, w * 0.72f,
-            intArrayOf(0x6632D889, 0x2222A66A, 0x00000000),
-            null,
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawCircle(w * 0.12f, h * 0.24f, w * 0.72f, paint)
-        paint.shader = RadialGradient(
-            w * 0.92f, h * 0.72f, w * 0.62f,
-            intArrayOf(0x5539C87E, 0x1A2CA86A, 0x00000000),
-            null,
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawCircle(w * 0.92f, h * 0.72f, w * 0.62f, paint)
-        paint.shader = null
-
-        drawLeaf(canvas, w * 0.04f, h * 0.98f, h * 0.31f, w * 0.19f, -31f, 86)
-        drawLeaf(canvas, w * 0.12f, h * 0.92f, h * 0.23f, w * 0.15f, -7f, 64)
-        drawLeaf(canvas, w * 0.98f, h * 0.97f, h * 0.36f, w * 0.20f, 31f, 82)
-        drawLeaf(canvas, w * 0.88f, h * 0.89f, h * 0.24f, w * 0.14f, 8f, 58)
-        drawLeaf(canvas, w * 0.02f, h * 0.63f, h * 0.20f, w * 0.11f, -49f, 42)
-    }
-
-    private fun drawLeaf(
-        canvas: Canvas, x: Float, y: Float, length: Float,
-        halfWidth: Float, rotation: Float, alpha: Int,
-    ) {
-        val tipY = y - length
-        val path = Path().apply {
-            moveTo(x, y)
-            cubicTo(x - halfWidth * 0.95f, y - length * 0.22f, x - halfWidth * 0.80f, y - length * 0.78f, x, tipY)
-            cubicTo(x + halfWidth * 0.80f, y - length * 0.78f, x + halfWidth * 0.95f, y - length * 0.22f, x, y)
-            close()
-        }
-        canvas.save()
-        canvas.rotate(rotation, x, y)
-        paint.shader = LinearGradient(
-            x, y, x, tipY,
-            intArrayOf(Color.argb(alpha, 53, 200, 121), Color.argb(alpha / 2, 10, 108, 60)),
-            null,
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawPath(path, paint)
-        paint.shader = null
-        paint.color = Color.argb(alpha / 2, 93, 228, 154)
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = context.dp(1).toFloat()
-        canvas.drawLine(x, y, x, tipY, paint)
-        paint.style = Paint.Style.FILL
-        paint.color = Color.WHITE
-        canvas.restore()
-    }
 }
 
 fun formatTime(ms: Long): String {
@@ -414,10 +339,9 @@ class BlockerOverlay(
         val pal = Palettes[theme]
         val frame = FrameLayout(svc).apply {
             if (theme == FROSTED_GREEN_INDEX) {
-                setBackgroundColor(Color.TRANSPARENT)
-                addView(
-                    FrostedLeafBackdropView(svc),
-                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    FrostedColors.map { it.toArgb() }.toIntArray(),
                 )
             } else {
                 background = GradientDrawable(

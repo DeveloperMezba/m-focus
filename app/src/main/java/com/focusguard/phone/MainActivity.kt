@@ -15,7 +15,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -323,6 +330,37 @@ private fun RowScope.Choice(label: String, selected: Boolean, onClick: () -> Uni
             label, fontSize = 13.sp, maxLines = 1,
             color = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White,
         )
+    }
+}
+
+/** A row of tabs where the highlight slides to the tapped one. */
+@Composable
+private fun SlidingSelector(
+    labels: List<String>,
+    selected: Int,
+    highlight: Color,
+    selectedText: Color,
+    onSelect: (Int) -> Unit,
+) {
+    val shape = RoundedCornerShape(50)
+    BoxWithConstraints(Modifier.fillMaxWidth().clip(shape).background(Color(0x40000000)).padding(4.dp)) {
+        val itemWidth = maxWidth / labels.size
+        val offset by animateDpAsState(itemWidth * selected, tween(300), label = "selector")
+        Box(Modifier.offset(x = offset).size(itemWidth, 40.dp).clip(shape).background(highlight))
+        Row {
+            labels.forEachIndexed { index, label ->
+                Box(
+                    Modifier.size(itemWidth, 40.dp).clip(shape).clickable { onSelect(index) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        label, maxLines = 1, fontSize = 13.sp,
+                        color = if (index == selected) selectedText else Color.White,
+                        fontWeight = if (index == selected) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -657,7 +695,7 @@ private fun AllowedAppsCard(extras: Int, slots: List<AppItem?>, onChoose: () -> 
                 Text("Always allowed", fontWeight = FontWeight.Medium)
                 Text("$extras / ${Apps.MAX_EXTRAS} chosen", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            FilledTonalButton(onChoose) { Text("Choose apps") }
+            Button(onChoose) { Text("Choose apps") }
         }
         Spacer(Modifier.height(4.dp))
         DockRow(slots, onChoose)
@@ -678,7 +716,7 @@ fun SetupRow(title: String, desc: String, button: String, onClick: () -> Unit) {
     GlassCard {
         Text(title, fontWeight = FontWeight.Medium)
         Text(desc, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        FilledTonalButton(onClick) { Text(button) }
+        Button(onClick) { Text(button) }
     }
 }
 
@@ -1035,7 +1073,7 @@ fun SettingsScreen(themeIdx: Int, onTheme: (Int) -> Unit, onAbout: () -> Unit, o
                 Switch(checked = click, onCheckedChange = { click = it; AppSettings.setClick(ctx, it) })
             }
             Text(remember { Feedback.status(ctx) }, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
-            FilledTonalButton({ Feedback.test(ctx) }) { Text("Test vibration and click") }
+            Button({ Feedback.test(ctx) }) { Text("Test vibration and click") }
         }
 
         if (stop != null || crash != null) GlassCard {
@@ -1176,13 +1214,15 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
     val strikeState by produceState<Report?>(initialValue = Session.cachedReport(ctx), refresh) {
         value = withContext(Dispatchers.Default) { Session.buildReport(ctx) }
     }
-    val periodState by produceState<PeriodReport?>(initialValue = Session.cachedPeriodReport(start, end), refresh, period, selectedDate) {
-        value = withContext(Dispatchers.Default) { Session.buildPeriodReport(ctx, start, end) }
+    val periodState by produceState(
+        initialValue = Session.cachedPeriodReport(start, end)?.let { period to it }, refresh, period, selectedDate,
+    ) {
+        value = withContext(Dispatchers.Default) { period to Session.buildPeriodReport(ctx, start, end) }
     }
 
     val strike = strikeState
-    val report = periodState
-    if (strike == null || report == null) {
+    val shown = periodState
+    if (strike == null || shown == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(strokeWidth = 2.dp)
         }
@@ -1224,37 +1264,31 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
             GearIcon(onSettings)
         }
 
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-                .background(Color(0x33333333)).padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            listOf("Strike", "Daily Progress").forEachIndexed { index, label ->
-                val selected = reportPage == index
-                Box(
-                    Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
-                        .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
-                        .clickable {
-                            Feedback.selection(ctx)
-                            reportPage = index
-                        }
-                        .padding(horizontal = 4.dp, vertical = 11.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        label,
-                        color = if (selected) Color(0xFF052015) else Color.White,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1,
-                        fontSize = 13.sp,
-                    )
-                }
-            }
-        }
+        SlidingSelector(
+            listOf("Strike", "Daily Progress"), reportPage,
+            MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary,
+        ) { Feedback.selection(ctx); reportPage = it }
 
-        if (reportPage == 0) {
-            val data = strike ?: return@Column
+        // Strike <-> Daily Progress: the two pages slide sideways.
+        AnimatedContent(
+            targetState = reportPage,
+            transitionSpec = {
+                val direction = if (targetState > initialState) 1 else -1
+                (slideInHorizontally(tween(300)) { it * direction } togetherWith
+                    slideOutHorizontally(tween(300)) { -it * direction })
+                    .using(SizeTransform(clip = false))
+            },
+            label = "report-page",
+        ) { page ->
+        Column(verticalArrangement = Arrangement.spacedBy(if (tabletLayout) 10.dp else 14.dp)) {
+        if (page == 0) {
+            val data = strike
             val strikeColor = MaterialTheme.colorScheme.primary
+            val strikeProgress by animateFloatAsState(
+                targetValue = (data.todayFocus.toFloat() / goal.coerceAtLeast(1)).coerceIn(0f, 1f),
+                animationSpec = tween(350),
+                label = "daily-goal-strike-progress",
+            )
             GlassCard {
                 Column(
                     Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -1272,10 +1306,9 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
                                 Offset(inset, inset), arcSize,
                                 style = Stroke(strokeWidth, cap = StrokeCap.Round),
                             )
-                            val progress = (data.streak / 7f).coerceIn(0.08f, 1f)
                             drawArc(
                                 strikeColor,
-                                -90f, 360f * progress, false,
+                                -90f, 360f * strikeProgress, false,
                                 Offset(inset, inset), arcSize,
                                 style = Stroke(strokeWidth, cap = StrokeCap.Round),
                             )
@@ -1299,33 +1332,11 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
             }
         } else {
             // Full historical report controls remain available within Daily Progress.
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
-                    .background(Color(0x22333333)).padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                listOf("Day", "Week", "Month").forEach { item ->
-                    val selected = period == item
-                    Box(
-                        Modifier.weight(1f).clip(RoundedCornerShape(18.dp))
-                            .background(if (selected) Color(0x335DDB96) else Color.Transparent)
-                            .clickable {
-                                Feedback.selection(ctx)
-                                period = item
-                            }
-                            .padding(vertical = 9.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            item,
-                            maxLines = 1,
-                            fontSize = 12.sp,
-                            color = if (selected) MaterialTheme.colorScheme.primary else Color.White,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        )
-                    }
-                }
-            }
+            val periods = listOf("Day", "Week", "Month")
+            SlidingSelector(
+                periods, periods.indexOf(period),
+                Color(0x4D5DDB96), MaterialTheme.colorScheme.primary,
+            ) { Feedback.selection(ctx); period = periods[it] }
 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = previous, contentPadding = PaddingValues(horizontal = 6.dp)) {
@@ -1344,7 +1355,19 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
                 }
             }
 
-            when (period) {
+            // Day / Week / Month: a softer fade with a slight zoom.
+            AnimatedContent(
+                targetState = shown,
+                contentKey = { it.first },
+                transitionSpec = {
+                    ((fadeIn(tween(260, delayMillis = 60)) + scaleIn(tween(260, delayMillis = 60), initialScale = 0.94f)) togetherWith
+                        fadeOut(tween(90)))
+                        .using(SizeTransform(clip = false))
+                },
+                label = "report-period",
+            ) { (shownPeriod, report) ->
+            Column(verticalArrangement = Arrangement.spacedBy(if (tabletLayout) 10.dp else 14.dp)) {
+            when (shownPeriod) {
                 "Day" -> {
                     val focus = report.days.firstOrNull()?.focusMin ?: 0
                     GlassCard {
@@ -1434,6 +1457,10 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
                     AttemptedAppsCard(ctx, report.attempts, report.attemptsTotal)
                 }
             }
+            }
+            }
+        }
+        }
         }
     }
 }
