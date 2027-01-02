@@ -1,11 +1,8 @@
 package com.focusguard.phone
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 
@@ -65,41 +62,6 @@ fun gradientFor(idx: Int): Brush {
 
 fun glassColorFor(idx: Int): Color = Color(Palettes[idx.coerceIn(0, Palettes.lastIndex)].glass)
 fun accentColorFor(idx: Int): Color = Color(Palettes[idx.coerceIn(0, Palettes.lastIndex)].accent)
-
-/**
- * Lightweight botanical backdrop for the Frosted Green theme.
- * Uses only a vertical gradient and two soft radial glows — no paths, no per-frame allocation.
- */
-@Composable
-fun FrostedBackdrop(modifier: Modifier = Modifier) {
-    Canvas(modifier) {
-        val w = size.width
-        val h = size.height
-        drawRect(
-            Brush.verticalGradient(
-                listOf(Color(0xFF03170F), Color(0xFF075033), Color(0xFF02140D)),
-            )
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                listOf(Color(0x4632D889), Color.Transparent),
-                center = Offset(w * 0.15f, h * 0.25f),
-                radius = w * 0.7f,
-            ),
-            radius = w * 0.7f,
-            center = Offset(w * 0.15f, h * 0.25f),
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                listOf(Color(0x3A39C87E), Color.Transparent),
-                center = Offset(w * 0.85f, h * 0.75f),
-                radius = w * 0.6f,
-            ),
-            radius = w * 0.6f,
-            center = Offset(w * 0.85f, h * 0.75f),
-        )
-    }
-}
 
 @Composable
 fun FocusTheme(themeIndex: Int, content: @Composable () -> Unit) {

@@ -15,18 +15,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,7 +30,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -111,14 +112,20 @@ class MainActivity : ComponentActivity() {
             var tab by remember { mutableIntStateOf(0) }
             var showSettings by remember { mutableStateOf(false) }
             var showAbout by remember { mutableStateOf(false) }
-            BackHandler(enabled = showSettings || showAbout) {
-                if (showAbout) {
+            var showApps by remember { mutableStateOf(false) }
+            BackHandler(enabled = showSettings || showAbout || showApps) {
+                if (showApps) {
+                    showApps = false
+                    refresh++
+                } else if (showAbout) {
                     showAbout = false
                 } else {
                     showSettings = false
                     refresh++
                 }
             }
+            // Read the installed apps in the background before they are needed.
+            LaunchedEffect(refresh) { AppCatalog.load(applicationContext) }
             FocusTheme(theme) {
                 Surface(Modifier.fillMaxSize(), color = Color.Transparent, contentColor = Color.White) {
                     Box(Modifier.fillMaxSize()) {
@@ -133,29 +140,22 @@ class MainActivity : ComponentActivity() {
                             AboutScreen(onBack = { Feedback.selection(this@MainActivity); showAbout = false })
                         } else {
                             Box(Modifier.fillMaxSize()) {
-                                Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                                Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                                    val pager = rememberPagerState(initialPage = tab) { 2 }
+                                    LaunchedEffect(tab) { pager.animateScrollToPage(tab, animationSpec = tween(380)) }
                                     Box(Modifier.fillMaxSize()) {
-                                        AnimatedContent(
-                                            targetState = tab,
+                                        HorizontalPager(
+                                            state = pager,
                                             modifier = Modifier.fillMaxSize(),
-                                            transitionSpec = {
-                                                val movingForward = targetState > initialState
-                                                (slideInHorizontally(
-                                                    animationSpec = tween(280),
-                                                    initialOffsetX = { width -> if (movingForward) width else -width },
-                                                ) + fadeIn(tween(180))) togetherWith
-                                                    (slideOutHorizontally(
-                                                        animationSpec = tween(280),
-                                                        targetOffsetX = { width -> if (movingForward) -width else width },
-                                                    ) + fadeOut(tween(180)))
-                                            },
-                                            label = "focus-reports-transition",
+                                            userScrollEnabled = false,   // a swipe would fight with turning the dial
+                                            beyondViewportPageCount = 1,
                                         ) { page ->
                                             if (page == 0) {
                                                 Home(
                                                     home,
                                                     refresh,
                                                     { Feedback.selection(this@MainActivity); showSettings = true },
+                                                    onChooseApps = { showApps = true },
                                                     onRequestStart = { startSession ->
                                                         if (!Apps.needsSiteFiltering(this@MainActivity)) {
                                                             startSession()
@@ -183,21 +183,36 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             }
                                         }
+                                    BottomTabs(tab, Modifier.align(Alignment.BottomCenter)) {
+                                        Feedback.selection(this@MainActivity)
+                                        tab = it
                                     }
-                                    Box(Modifier.align(Alignment.BottomCenter)) {
-                                        BottomTabs(tab) {
-                                            Feedback.selection(this@MainActivity)
-                                            tab = it
+                                    }
+                                }
+                                AnimatedVisibility(
+                                    visible = showApps,
+                                    enter = slideInHorizontally(tween(180)) { it },
+                                    exit = slideOutHorizontally(tween(160)) { it },
+                                ) {
+                                    Box(Modifier.fillMaxSize().pointerInput(Unit) {}) {
+                                        if (theme == FROSTED_GREEN_INDEX) {
+                                            FrostedBackdrop(Modifier.fillMaxSize())
+                                        } else {
+                                            Box(Modifier.fillMaxSize().background(gradientFor(theme)))
+                                        }
+                                        AllowedAppsScreen {
+                                            showApps = false
                                             refresh++
                                         }
                                     }
                                 }
                                 AnimatedVisibility(
                                     visible = showSettings,
-                                    enter = fadeIn(tween(150)),
-                                    exit = fadeOut(tween(150)),
+                                    enter = slideInVertically(tween(260)) { it },
+                                    exit = slideOutVertically(tween(220)) { it },
                                 ) {
-                                    Box(Modifier.fillMaxSize()) {
+                                    // The empty pointerInput stops taps from reaching the page underneath.
+                                    Box(Modifier.fillMaxSize().pointerInput(Unit) {}) {
                                         if (theme == FROSTED_GREEN_INDEX) {
                                             FrostedBackdrop(Modifier.fillMaxSize())
                                         } else {
@@ -259,20 +274,54 @@ fun versionName(ctx: Context): String =
 
 @Composable
 fun GlassCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val frosted = MaterialTheme.colorScheme.primary == accentColorFor(FROSTED_GREEN_INDEX)
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = if (frosted) Color(0x99508C70) else MaterialTheme.colorScheme.surface,
-        ),
-        shape = RoundedCornerShape(24.dp),
-        border = if (frosted) BorderStroke(1.dp, Color.White.copy(alpha = 0.23f)) else null,
-        elevation = CardDefaults.cardElevation(defaultElevation = if (frosted) 4.dp else 0.dp),
+    val frosted = isFrosted()
+    val shape = RoundedCornerShape(24.dp)
+    Column(
+        modifier.fillMaxWidth()
+            .then(if (frosted) Modifier.frostedGlass(shape) else Modifier.clip(shape).background(MaterialTheme.colorScheme.surface))
+            .padding(if (LocalConfiguration.current.screenWidthDp >= 600) 12.dp else 18.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        content = content,
+    )
+}
+
+@Composable
+fun isFrosted(): Boolean = MaterialTheme.colorScheme.primary == accentColorFor(FROSTED_GREEN_INDEX)
+
+@Composable
+fun BackArrow(onClick: () -> Unit) {
+    Canvas(Modifier.size(44.dp).clip(RoundedCornerShape(50)).clickable(onClickLabel = "Back") { onClick() }.padding(12.dp)) {
+        val mid = size.height / 2
+        val head = size.width * 0.42f
+        drawLine(Color.White, Offset(0f, mid), Offset(size.width, mid), 5f, StrokeCap.Round)
+        drawLine(Color.White, Offset(0f, mid), Offset(head, mid - head), 5f, StrokeCap.Round)
+        drawLine(Color.White, Offset(0f, mid), Offset(head, mid + head), 5f, StrokeCap.Round)
+    }
+}
+
+/** Back arrow on the left, title in the true centre. */
+@Composable
+fun PageHeader(title: String, onBack: () -> Unit) {
+    Box(Modifier.fillMaxWidth().height(44.dp)) {
+        BackArrow(onBack)
+        Text(title, Modifier.align(Alignment.Center), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/** Equal-width choice, so a row of them always lines up and never wraps. */
+@Composable
+private fun RowScope.Choice(label: String, selected: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        Modifier.weight(1f).height(38.dp).clip(shape)
+            .background(if (selected) MaterialTheme.colorScheme.primary else Color(0x14FFFFFF))
+            .border(1.dp, if (selected) Color.Transparent else Color(0x40FFFFFF), shape)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center,
     ) {
-        Column(
-            Modifier.padding(if (LocalConfiguration.current.screenWidthDp >= 600) 12.dp else 18.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            content = content,
+        Text(
+            label, fontSize = 13.sp, maxLines = 1,
+            color = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White,
         )
     }
 }
@@ -295,30 +344,27 @@ fun GearIcon(onClick: () -> Unit) {
     }
 }
 
+/** Room left at the bottom of a page so the floating bar never hides the last item. */
+private val BarSpace = 88.dp
+
+/** Small floating pill with the two pages; the highlight slides between them. */
 @Composable
-fun BottomTabs(selected: Int, onSelect: (Int) -> Unit) {
+fun BottomTabs(selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
+    val shape = RoundedCornerShape(50)
+    val itemWidth = 104.dp
+    val offset by animateDpAsState(if (selected == 0) 0.dp else itemWidth, tween(380), label = "tab-highlight")
     Box(
-        Modifier.fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 24.dp)
-            .padding(bottom = 8.dp),
-        contentAlignment = Alignment.Center,
+        modifier.navigationBarsPadding().padding(bottom = 14.dp)
+            .then(
+                if (isFrosted()) Modifier.frostedGlass(shape)
+                else Modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            )
+            .padding(5.dp),
     ) {
-        Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-            shadowElevation = 10.dp,
-        ) {
-            Row(
-                Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TabItem("Focus", 0, selected == 0, onSelect, Modifier.weight(1f))
-                TabItem("Report", 1, selected == 1, onSelect, Modifier.weight(1f))
-            }
+        Box(Modifier.offset(x = offset).size(itemWidth, 42.dp).clip(shape).background(Color(0x38FFFFFF)))
+        Row {
+            TabItem("Focus", 0, selected == 0, onSelect, Modifier.size(itemWidth, 42.dp))
+            TabItem("Report", 1, selected == 1, onSelect, Modifier.size(itemWidth, 42.dp))
         }
     }
 }
@@ -331,16 +377,15 @@ fun TabItem(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val c = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-    Column(
-        modifier.clip(RoundedCornerShape(20.dp))
-            .clickable { onSelect(index) }
-            .padding(horizontal = 30.dp, vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    val c = if (selected) Color.White else Color(0x99FFFFFF)
+    Row(
+        modifier.clip(RoundedCornerShape(50)).clickable { onSelect(index) },
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Canvas(Modifier.size(22.dp)) {
+        Canvas(Modifier.size(17.dp)) {
             if (index == 0) {
-                drawCircle(c, size.minDimension / 2 - 3f, style = Stroke(4f))
+                drawCircle(c, size.minDimension / 2 - 2f, style = Stroke(3.5f))
                 drawCircle(c, 3f)
             } else {
                 val bw = size.width * 0.22f
@@ -352,7 +397,8 @@ fun TabItem(
                 }
             }
         }
-        Text(label, color = c, fontSize = 12.sp)
+        Spacer(Modifier.width(7.dp))
+        Text(label, color = c, fontSize = 13.sp)
     }
 }
 
@@ -388,11 +434,11 @@ fun Home(
     state: HomeState,
     refresh: Int,
     onSettings: () -> Unit,
+    onChooseApps: () -> Unit,
     onRequestStart: (startSession: () -> Unit) -> Unit,
     onStarted: () -> Unit,
 ) {
     val ctx = LocalContext.current
-    var showPicker by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var stopSeen by remember { mutableIntStateOf(0) }
 
@@ -409,7 +455,6 @@ fun Home(
         initialValue = emptyList<AppItem?>() to 0,
         ctx,
         refresh,
-        showPicker,
     ) {
         value = withContext(Dispatchers.IO) {
             Apps.dockSlots(ctx) to Apps.effectiveExtras(ctx).size
@@ -431,7 +476,7 @@ fun Home(
             // Tablets keep the same vertical reading order as phones, but use the full
             // available page height. No side-by-side columns and no nested scrolling.
             Column(
-                Modifier.fillMaxSize().padding(start = 28.dp, top = 12.dp, end = 28.dp, bottom = 104.dp),
+                Modifier.fillMaxSize().padding(start = 28.dp, end = 28.dp, top = 12.dp, bottom = BarSpace),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -450,14 +495,15 @@ fun Home(
                 HomeQuickTimePresets(state)
                 HomeSetupCards(ctx, stop, { Diag.markSeen(ctx); stopSeen++ }, a11y, a11yServiceEnabled, notif, battery)
                 BreakSettingsCard(ctx, state, breakWorks)
-                AllowedAppsCard(extras, slots) { Feedback.selection(ctx); showPicker = true }
+                AllowedAppsCard(extras, slots) { Feedback.selection(ctx); onChooseApps() }
                 HomeStartButton(ready) { confirm = true }
             }
         } else {
             // Phone layout remains vertically scrollable, with a maximum dial size for
             // larger phones and foldables. Small screens keep their familiar interaction.
             Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 128.dp),
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                    .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = BarSpace),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 HomeHeader(today, onSettings)
@@ -469,13 +515,12 @@ fun Home(
                 )
                 HomeQuickTimePresets(state)
                 BreakSettingsCard(ctx, state, breakWorks)
-                AllowedAppsCard(extras, slots) { Feedback.selection(ctx); showPicker = true }
+                AllowedAppsCard(extras, slots) { Feedback.selection(ctx); onChooseApps() }
                 HomeStartButton(ready) { confirm = true }
             }
         }
     }
 
-    if (showPicker) AppPicker { showPicker = false }
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
         title = { Text("Start ${state.minutes} minutes?") },
@@ -554,13 +599,9 @@ private fun HomeSetupCards(
 
 @Composable
 private fun HomeQuickTimePresets(state: HomeState) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(60 to "1 h", 180 to "3 h", 360 to "6 h", 420 to "7 h").forEach { (minutes, label) ->
-            FilterChip(
-                selected = state.minutes == minutes,
-                onClick = { state.minutes = minutes },
-                label = { Text(label) },
-            )
+            Choice(label, state.minutes == minutes) { state.minutes = minutes }
         }
     }
 }
@@ -583,29 +624,21 @@ private fun BreakSettingsCard(ctx: Context, state: HomeState, breakWorks: Boolea
         }
         if (state.breakOn) {
             Text("Break every (min)", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(30, 45, 60, 90, 120).forEach { value ->
-                    FilterChip(
-                        selected = state.breakEvery == value,
-                        onClick = {
+                    Choice("$value", state.breakEvery == value) {
                             state.breakEvery = value
                             Session.savePrefBreak(ctx, state.breakOn, state.breakEvery, state.breakLen)
-                        },
-                        label = { Text("$value") },
-                    )
+                        }
                 }
             }
             Text("Break length (min)", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(5, 10, 15, 20).forEach { value ->
-                    FilterChip(
-                        selected = state.breakLen == value,
-                        onClick = {
+                    Choice("$value", state.breakLen == value) {
                             state.breakLen = value
                             Session.savePrefBreak(ctx, state.breakOn, state.breakEvery, state.breakLen)
-                        },
-                        label = { Text("$value") },
-                    )
+                        }
                 }
             }
             if (!breakWorks) Text(
@@ -727,12 +760,11 @@ fun Dial(minutes: Int, onChange: (Int) -> Unit, modifier: Modifier = Modifier) {
 
 private data class PickerApp(val pkg: String, val label: String, val icon: android.graphics.Bitmap?)
 
-@Composable
-fun AppPicker(onClose: () -> Unit) {
-    val ctx = LocalContext.current
-    var loading by remember(ctx) { mutableStateOf(true) }
-    val apps by produceState<List<PickerApp>>(initialValue = emptyList(), ctx) {
-        value = withContext(Dispatchers.IO) {
+private object AppCatalog {
+    @Volatile var cached: List<PickerApp> = emptyList()
+    @Volatile var loaded = false
+
+    suspend fun load(ctx: Context): List<PickerApp> = withContext(Dispatchers.IO) {
             val pm = ctx.packageManager
             val launchable = linkedMapOf<String, PickerApp>()
             pm.queryIntentActivities(
@@ -741,159 +773,143 @@ fun AppPicker(onClose: () -> Unit) {
                 val pkg = resolved.activityInfo.packageName
                 if (pkg == ctx.packageName || pkg in Apps.BLOCKED || launchable.containsKey(pkg)) return@forEach
                 val label = runCatching { resolved.loadLabel(pm).toString() }.getOrDefault(pkg)
-                launchable[pkg] = PickerApp(pkg, label, null)
+                val icon = runCatching {
+                    resolved.loadIcon(pm).toBitmap(80, 80, android.graphics.Bitmap.Config.ARGB_8888)
+                }.getOrNull()
+                launchable[pkg] = PickerApp(pkg, label, icon)
             }
             Apps.EXTRA_APP_PACKAGE_HINTS.forEach { pkg ->
                 if (pkg == ctx.packageName || pkg in Apps.BLOCKED || launchable.containsKey(pkg)) return@forEach
                 val appInfo = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull() ?: return@forEach
                 val label = runCatching { pm.getApplicationLabel(appInfo).toString() }.getOrDefault(pkg)
-                launchable[pkg] = PickerApp(pkg, label, null)
+                val icon = runCatching {
+                    pm.getApplicationIcon(pkg).toBitmap(80, 80, android.graphics.Bitmap.Config.ARGB_8888)
+                }.getOrNull()
+                launchable[pkg] = PickerApp(pkg, label, icon)
             }
             launchable.values.sortedBy { it.label.lowercase(Locale.ROOT) }
-        }
-        loading = false
+            .also { cached = it; loaded = true }
     }
+}
+
+/** Full page for picking the apps that stay usable during a session. */
+@Composable
+fun AllowedAppsScreen(onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val apps by produceState(AppCatalog.cached, ctx) { value = AppCatalog.load(ctx) }
+    val loading = apps.isEmpty() && !AppCatalog.loaded
     var sel by remember { mutableStateOf(Apps.effectiveExtras(ctx)) }
     var query by remember { mutableStateOf("") }
-    val filtered = remember(apps, query) {
-        if (query.isBlank()) apps else apps.filter {
-            it.label.contains(query, ignoreCase = true) || it.pkg.contains(query, ignoreCase = true)
-        }
+    var searching by remember { mutableStateOf(false) }
+    // Apps that were already chosen come first; the order does not jump while ticking.
+    val ordered = remember(apps) { val chosen = Apps.effectiveExtras(ctx); apps.sortedByDescending { it.pkg in chosen } }
+    val filtered = remember(ordered, query) {
+        if (query.isBlank()) ordered else ordered.filter { it.label.contains(query.trim(), ignoreCase = true) }
     }
-    val theme = AppSettings.theme(ctx)
+    val frosted = isFrosted()
+    val cardShape = RoundedCornerShape(26.dp)
+    val accent = if (frosted) Color(0xFF6EEBA4) else MaterialTheme.colorScheme.primary
+    val ink = Color(0xFF06170F)
 
-    Dialog(
-        onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Box(Modifier.fillMaxSize()) {
-            if (theme == FROSTED_GREEN_INDEX) {
-                FrostedBackdrop(Modifier.fillMaxSize())
-            } else {
-                Box(Modifier.fillMaxSize().background(gradientFor(theme)))
-            }
-            Column(
-                Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BackArrow(onClose)
+            Text(
+                "Allowed Apps", Modifier.weight(1f),
+                fontSize = 22.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+            )
+            Canvas(
+                Modifier.size(44.dp).clip(RoundedCornerShape(50))
+                    .clickable(onClickLabel = "Search") { searching = !searching; if (!searching) query = "" }
+                    .padding(11.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onClose) { Text("‹", fontSize = 28.sp) }
-                    Text(
-                        "Allowed Apps",
-                        Modifier.weight(1f),
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
-                    )
-                    TextButton(onClick = { query = "" }) { Text("⌕", fontSize = 24.sp) }
-                }
-                Text(
-                    "Select apps you want to allow while Focus Mode is active.",
-                    modifier = Modifier.fillMaxWidth(),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    fontSize = 13.sp,
-                )
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    placeholder = { Text("Search apps") },
-                    leadingIcon = { Text("⌕", fontSize = 20.sp) },
-                )
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Selected", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        "${sel.size} / ${Apps.MAX_EXTRAS}",
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
+                val r = size.width * 0.34f
+                drawCircle(Color.White, r, Offset(r + 2f, r + 2f), style = Stroke(5f))
+                drawLine(Color.White, Offset(r * 1.75f + 2f, r * 1.75f + 2f), Offset(size.width, size.height), 5f, StrokeCap.Round)
+            }
+        }
+        Text(
+            "Select apps you want to allow\nwhile Focus Mode is active.",
+            Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (searching) OutlinedTextField(
+            value = query, onValueChange = { query = it }, singleLine = true,
+            modifier = Modifier.fillMaxWidth(), placeholder = { Text("Search apps") },
+            shape = RoundedCornerShape(50),
+        )
 
-                if (loading) {
-                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                } else if (apps.isEmpty()) {
-                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Text("No launchable apps found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                } else if (filtered.isEmpty()) {
-                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Text("No matching apps found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                } else {
-                    LazyColumn(
-                        Modifier.weight(1f).fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(7.dp),
-                    ) {
-                        items(filtered, key = { it.pkg }) { app ->
-                            GlassCard {
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    // Load icons only for rows currently composed by LazyColumn.
-                                    // PackageManager icon decoding stays off the main thread.
-                                    val iconBitmap by produceState<android.graphics.Bitmap?>(
-                                        initialValue = null, app.pkg
-                                    ) {
-                                        value = withContext(Dispatchers.IO) {
-                                            runCatching {
-                                                ctx.packageManager.getApplicationIcon(app.pkg)
-                                                    .toBitmap(96, 96)
-                                            }.getOrNull()
-                                        }
-                                    }
-                                    if (iconBitmap != null) {
-                                        Image(
-                                            bitmap = iconBitmap!!.asImageBitmap(),
-                                            contentDescription = app.label,
-                                            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(11.dp)),
-                                        )
-                                    } else {
-                                        Box(
-                                            Modifier.size(42.dp).clip(RoundedCornerShape(11.dp))
-                                                .background(Color(0x33FFFFFF)),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(app.label.take(1).uppercase(), fontWeight = FontWeight.SemiBold)
-                                        }
-                                    }
-                                    Spacer(Modifier.width(13.dp))
-                                    Text(app.label, Modifier.weight(1f), maxLines = 1)
-                                    Switch(
-                                        checked = app.pkg in sel,
-                                        onCheckedChange = { checked ->
-                                            when {
-                                                checked && sel.size >= Apps.MAX_EXTRAS -> Unit
-                                                else -> {
-                                                    Feedback.selection(ctx)
-                                                    sel = if (checked) sel + app.pkg else sel - app.pkg
-                                                }
-                                            }
-                                        },
-                                    )
+        Box(
+            Modifier.weight(1f).fillMaxWidth()
+                .then(if (frosted) Modifier.frostedGlass(cardShape) else Modifier.clip(cardShape).background(MaterialTheme.colorScheme.surface)),
+        ) {
+            if (loading) {
+                CircularProgressIndicator(Modifier.align(Alignment.Center))
+            } else if (filtered.isEmpty()) {
+                Text("No apps found.", Modifier.align(Alignment.Center), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
+                    itemsIndexed(filtered, key = { _, app -> app.pkg }) { index, app ->
+                        val checked = app.pkg in sel
+                        val usable = checked || sel.size < Apps.MAX_EXTRAS
+                        if (index > 0) Box(Modifier.fillMaxWidth().padding(start = 60.dp).height(1.dp).background(Color(0x26FFFFFF)))
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .toggleable(value = checked, enabled = usable, role = Role.Checkbox) {
+                                    Feedback.selection(ctx)
+                                    sel = if (it) sel + app.pkg else sel - app.pkg
+                                }
+                                .alpha(if (usable) 1f else 0.45f)
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(Color.White),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val bitmap = remember(app.pkg) { app.icon?.asImageBitmap() }
+                                if (bitmap != null) Image(bitmap, null, Modifier.fillMaxSize().padding(5.dp))
+                                else Text(app.label.take(1).uppercase(), color = ink, fontWeight = FontWeight.SemiBold)
+                            }
+                            Spacer(Modifier.width(16.dp))
+                            Text(app.label, Modifier.weight(1f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.width(8.dp))
+                            Canvas(Modifier.size(28.dp)) {
+                                val s = size.width
+                                if (checked) {
+                                    drawCircle(accent)
+                                    drawLine(ink, Offset(s * 0.28f, s * 0.52f), Offset(s * 0.44f, s * 0.67f), s * 0.09f, StrokeCap.Round)
+                                    drawLine(ink, Offset(s * 0.44f, s * 0.67f), Offset(s * 0.73f, s * 0.36f), s * 0.09f, StrokeCap.Round)
+                                } else {
+                                    drawCircle(Color(0x99FFFFFF), s / 2 - 2f, style = Stroke(3.5f))
                                 }
                             }
                         }
                     }
                 }
-
-                Button(
-                    onClick = {
-                        Feedback.selection(ctx)
-                        Apps.setExtras(ctx, sel)
-                        onClose()
-                    },
-                    modifier = Modifier.fillMaxWidth().height(54.dp),
-                ) {
-                    Text("✓  Save", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                }
             }
+        }
+
+        Text(
+            "${sel.size} / ${Apps.MAX_EXTRAS} selected",
+            Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Button(
+            onClick = {
+                Feedback.selection(ctx)
+                Apps.setExtras(ctx, sel)
+                onClose()
+            },
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+            shape = RoundedCornerShape(50),
+            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = ink),
+        ) {
+            Text("\u2713  Save", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -911,13 +927,10 @@ fun SettingsScreen(themeIdx: Int, onTheme: (Int) -> Unit, onAbout: () -> Unit, o
     val crash = remember { Diag.lastCrash(ctx) }
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-            .then(if (tabletLayout) Modifier.padding(horizontal = 28.dp, vertical = 12.dp) else Modifier.verticalScroll(rememberScrollState()).padding(24.dp)),
+            .then(if (tabletLayout) Modifier.padding(horizontal = 28.dp, vertical = 12.dp) else Modifier.verticalScroll(rememberScrollState()).padding(20.dp)),
         verticalArrangement = Arrangement.spacedBy(if (tabletLayout) 8.dp else 16.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onBack) { Text("\u2039 Back") }
-            Text("Settings", fontSize = 24.sp, fontWeight = FontWeight.Medium)
-        }
+        PageHeader("Settings", onBack)
 
         GlassCard {
             Text("Appearance", fontWeight = FontWeight.Medium)
@@ -952,7 +965,7 @@ fun SettingsScreen(themeIdx: Int, onTheme: (Int) -> Unit, onAbout: () -> Unit, o
                                     ),
                             ) {
                                 if (i == FROSTED_GREEN_INDEX) {
-                                    FrostedBackdrop(Modifier.matchParentSize())
+                                    FrostedPreview(Modifier.matchParentSize())
                                 }
                                 if (selected) {
                                     Text(
@@ -1079,13 +1092,10 @@ fun AboutScreen(onBack: () -> Unit) {
 
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-            .then(if (tabletLayout) Modifier.padding(horizontal = 28.dp, vertical = 12.dp) else Modifier.verticalScroll(rememberScrollState()).padding(24.dp)),
+            .then(if (tabletLayout) Modifier.padding(horizontal = 28.dp, vertical = 12.dp) else Modifier.verticalScroll(rememberScrollState()).padding(20.dp)),
         verticalArrangement = Arrangement.spacedBy(if (tabletLayout) 8.dp else 16.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onBack) { Text("\u2039 Back") }
-            Text("About", fontSize = 24.sp, fontWeight = FontWeight.Medium)
-        }
+        PageHeader("About", onBack)
 
         GlassCard {
             if (appIcon != null) {
@@ -1202,9 +1212,11 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(
-            horizontal = if (tabletLayout) 28.dp else 20.dp,
-            vertical = if (tabletLayout) 12.dp else 20.dp,
-        ).padding(bottom = 104.dp),
+            start = if (tabletLayout) 28.dp else 20.dp,
+            end = if (tabletLayout) 28.dp else 20.dp,
+            top = if (tabletLayout) 12.dp else 20.dp,
+            bottom = BarSpace,
+        ),
         verticalArrangement = Arrangement.spacedBy(if (tabletLayout) 10.dp else 14.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1243,11 +1255,6 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
         if (reportPage == 0) {
             val data = strike ?: return@Column
             val strikeColor = MaterialTheme.colorScheme.primary
-            val strikeProgress by animateFloatAsState(
-                targetValue = (data.todayFocus.toFloat() / goal.coerceAtLeast(1)).coerceIn(0f, 1f),
-                animationSpec = tween(350),
-                label = "daily-goal-strike-progress",
-            )
             GlassCard {
                 Column(
                     Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -1265,9 +1272,10 @@ fun ReportScreen(refresh: Int, onSettings: () -> Unit) {
                                 Offset(inset, inset), arcSize,
                                 style = Stroke(strokeWidth, cap = StrokeCap.Round),
                             )
+                            val progress = (data.streak / 7f).coerceIn(0.08f, 1f)
                             drawArc(
                                 strikeColor,
-                                -90f, 360f * strikeProgress, false,
+                                -90f, 360f * progress, false,
                                 Offset(inset, inset), arcSize,
                                 style = Stroke(strokeWidth, cap = StrokeCap.Round),
                             )
